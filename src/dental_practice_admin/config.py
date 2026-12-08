@@ -197,6 +197,12 @@ class Settings(BaseSettings):
     sms_bridge_url: str = ""
     sms_bridge_api_key: SecretStr = SecretStr("")
 
+    # Healthchecks.io's ping address for the practice's project, https://hc-ping.com/<ping key>.
+    # Each scheduled run reports under its task's name and the launcher under `launcher`; the
+    # service emails the owner when a check reports failure or stops reporting, which still
+    # works when this server is down. A secret: anyone holding it can report a check healthy.
+    healthchecks_ping_url: SecretStr = SecretStr("")
+
     # Registered with OpenAI for the domain the chat page is served from, and required by the
     # ChatKit component alongside the endpoint URL. Not a secret: it is rendered into the page.
     chatkit_domain_key: str
@@ -416,6 +422,12 @@ class Settings(BaseSettings):
             raise ConfigurationError("The SMS bridge needs ADMIN_SMS_BRIDGE_URL and"
                                      " ADMIN_SMS_BRIDGE_API_KEY; run the install again once"
                                      " SMS_Bridge is installed")
+
+    def require_healthchecks(self) -> None:
+        """Refuse automatic runs that nobody outside this server would hear had failed."""
+        if not self.healthchecks_ping_url.get_secret_value().startswith("https://"):
+            raise ConfigurationError("Automatic runs need ADMIN_HEALTHCHECKS_PING_URL, the"
+                                     " Healthchecks.io ping address https://hc-ping.com/<ping key>")
 
     def require_chat_configured(self) -> None:
         """Refuse chat without the model's key and address."""

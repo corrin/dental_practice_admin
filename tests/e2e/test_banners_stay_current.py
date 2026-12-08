@@ -50,6 +50,20 @@ def test_an_answer_without_banners_counts_as_lost_touch_and_later_checks_still_r
     expect(page.get_by_test_id("banners-stale")).to_have_count(0)
 
 
+def test_a_page_left_open_past_its_sign_in_tells_staff_to_sign_in_again(
+    page: Page, spine: dict[str, str],
+) -> None:
+    page.clock.install()
+    page.goto(f"{spine['APP_URL']}/history")
+    page.route("**/banners", lambda route: route.fulfill(
+        status=401, content_type="application/json",
+        body='{"detail": "Sign in with an approved Google account."}'))
+    page.clock.fast_forward(AFTER_ONE_CHECK)
+    expect(page.get_by_test_id("banners-signed-out")).to_contain_text(
+        "signed out, so warnings are not showing")
+    expect(page.get_by_test_id("banners-stale")).to_have_count(0)
+
+
 def test_an_unchanged_banner_is_left_as_it_is(page: Page, spine: dict[str, str]) -> None:
     """An open "Technical details" stays open: nothing inside an unchanged banner is replaced."""
     page.clock.install()

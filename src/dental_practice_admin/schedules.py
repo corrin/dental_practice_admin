@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 
+import httpx2 as httpx
 import portalocker
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
 from apscheduler.schedulers.base import BaseScheduler
@@ -16,10 +17,10 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from pydantic import BaseModel, Field, model_validator
 
-from dental_practice_admin import scripts, task_files
+from dental_practice_admin import healthchecks, scripts, task_files
 from dental_practice_admin.audit import Audit
 from dental_practice_admin.config import Settings
-from dental_practice_admin.storage import Coverage, Outcome, Storage
+from dental_practice_admin.storage import Coverage, Outcome, Storage, TaskRun
 
 POLL_SECONDS = 300
 
@@ -170,17 +171,27 @@ def task_lock(settings: Settings, name: str) -> portalocker.Lock:
     return portalocker.Lock(str(folder / f"task-{name}.lock"), timeout=0)
 
 
-async def run_due(settings: Settings, at: datetime | None = None,
-                  claim_wait: float = 30) -> int:
+def healthy(run: TaskRun | None) -> bool:
+    """Whether a run needs nobody: complete, and nothing in it for staff to fix."""
+    return run is not None and run.is_trustworthy and not (
+        run.detail and run.detail.get("for_staff"))
+
+
+async def run_due(settings: Settings, at: datetime | None = None, claim_wait: float = 30,
+                  transport: httpx.AsyncBaseTransport | None = None) -> int:
     """Claim each occurrence before execution; interrupted claims are never replayed.
 
     The launcher lock covers only the claiming. Claimed tasks run side by side, each under its
     own task lock, so a long run holds up neither another task nor the next launch (ADR 0009).
     Occurrences of one task claimed together run one after the other under its lock.
+
+    Each occurrence this launch settles is reported to Healthchecks under its task's name, and
+    a launch that gets through its checks reports `launcher`.
     """
     observed_at = at or datetime.now(UTC)
     store = Storage(settings.database_path)
     failed = 0
+    settled: list[tuple[str, str]] = []
     pending: dict[str, tuple[portalocker.Lock, list[tuple[str, Any, datetime]]]] = {}
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     claiming = portalocker.Lock(str(settings.data_dir / "launcher.lock"), timeout=claim_wait)
@@ -219,7 +230,10 @@ async def run_due(settings: Settings, at: datetime | None = None,
                     job.modify(next_run_time=next_due)
                     if previous is not None:
                         failed += int(previous.outcome is not Outcome.SUCCEEDED)
-                    elif late:
+                        due = next_due
+                        continue
+                    settled.append((job.name, identifier))
+                    if late:
                         Audit(settings, identifier).write("missed", schedule=job.id,
                                                           due=due, until=next_due)
                         store.finish_run(identifier, Outcome.MISSED, Coverage.PARTIAL,
@@ -249,6 +263,9 @@ async def run_due(settings: Settings, at: datetime | None = None,
         outcomes = await asyncio.gather(*runs)
         failed += sum(outcomes)
         Audit(settings, "launcher").write("checked", failures=failed)
+        for name, identifier in settled:
+            await healthchecks.report(settings, name, healthy(store.run(identifier)), transport)
+        await healthchecks.report(settings, "launcher", True, transport)
     finally:
         for lock, _claimed in pending.values():
             lock.release()
@@ -292,6 +309,7 @@ def main() -> int:
     settings = Settings()
     settings.require_data_root()
     settings.require_credentials()
+    settings.require_healthchecks()
     try:
         task_files.sync(settings)
         Audit(settings, "task-sync").write("synced")
