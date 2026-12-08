@@ -102,7 +102,10 @@ def test_staff_mark_a_listed_row_handled_and_the_banner_counts_one_fewer(
         page.locator('[data-handle="fake-message-a"]').click()
         expect(page.get_by_test_id("handled")).to_contain_text("Handled by")
         expect(page.get_by_test_id("staff-attention")).to_contain_text("1 for staff to fix")
+        page.locator('[data-unhandle="fake-message-a"]').click()
+        expect(page.get_by_test_id("staff-attention")).to_contain_text("2 for staff to fix")
     finally:
         store.db.execute("DELETE FROM task_runs WHERE run_id=?", (run_id,))
-        store.db.execute("DELETE FROM handled_items WHERE task='text_check'")
+        store.db.execute("DELETE FROM handled_items WHERE task='text_check' AND item LIKE"
+                         " 'fake-message-%'")
         store.close()

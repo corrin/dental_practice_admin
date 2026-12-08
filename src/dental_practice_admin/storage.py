@@ -302,6 +302,11 @@ class Storage:
             db.execute("INSERT OR IGNORE INTO handled_items VALUES (?, ?, ?, ?)",
                        (task, item, staff_email, now()))
 
+    def unmark_handled(self, task: str, item: str) -> None:
+        """Undo a mark, so the row counts as needing someone again."""
+        with self._write() as db:
+            db.execute("DELETE FROM handled_items WHERE task=? AND item=?", (task, item))
+
     def handled(self, task: str) -> dict[str, str]:
         """Each handled row of a task, by its id, with who handled it."""
         return {row["item"]: row["staff_email"] for row in self.db.execute(
@@ -311,7 +316,8 @@ class Storage:
         """The rows of a run's `for_staff` that still need someone.
 
         A row with no `id` can't be marked handled, so it stays open until the task stops
-        listing it.
+        listing it. An `id` names one problem: a task gives a new problem a new id, or a mark
+        made on the old one would hide it.
         """
         rows: list[dict[str, str]] = (run.detail or {}).get("for_staff", [])
         done = self.handled(run.task)

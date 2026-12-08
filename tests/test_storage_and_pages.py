@@ -348,6 +348,9 @@ def test_a_row_staff_have_handled_stops_counting_and_says_who_handled_it(pages: 
     later = _ran(pages, "succeeded", "complete", {"for_staff": TEXTS})
     assert "Fake report: 2 for staff to fix" in pages.client.get("/").text
     assert "Handled by" in pages.client.get(f"/runs/{later}").text
+    # A mis-click is undone the same way.
+    pages.client.post(f"/runs/{later}/unhandled", json={"item": "message-a"})
+    assert "Fake report: 3 for staff to fix" in pages.client.get("/").text
 
 
 def test_only_a_row_the_run_listed_can_be_marked_handled(pages: Pages) -> None:

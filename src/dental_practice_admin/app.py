@@ -12,7 +12,7 @@ import logging
 from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from chatkit.server import StreamingResult
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
@@ -257,20 +257,24 @@ class Handled(BaseModel):
     item: str = Field(min_length=1)
 
 
-@router.post("/runs/{run_id}/handled")
+@router.post("/runs/{run_id}/{action}")
 def mark_handled(
     run_id: str,
+    action: Literal["handled", "unhandled"],
     handled: Handled,
     staff: CurrentStaff,
     configured: Annotated[Settings, Depends(settings)],
     store: Annotated[Storage, Depends(storage)],
 ) -> dict[str, bool]:
-    """Staff have dealt with one listed row, so it stops counting toward the banner."""
+    """Staff have dealt with one listed row, so it stops counting toward the banner; or undo."""
     run = visible_run(store, run_id, staff)
     if not any(row.get("id") == handled.item for row in (run.detail or {}).get("for_staff", [])):
         raise HTTPException(status_code=404, detail="That row is not in this run")
-    Audit(configured, run_id).write("handled", item=handled.item, initiator=staff.email)
-    store.mark_handled(run.task, handled.item, staff.email)
+    Audit(configured, run_id).write(action, item=handled.item, initiator=staff.email)
+    if action == "handled":
+        store.mark_handled(run.task, handled.item, staff.email)
+    else:
+        store.unmark_handled(run.task, handled.item)
     return {"saved": True}
 
 
