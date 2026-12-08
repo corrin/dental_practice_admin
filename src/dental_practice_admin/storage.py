@@ -48,6 +48,16 @@ CREATE TABLE IF NOT EXISTS sign_ins (
 );
 CREATE INDEX IF NOT EXISTS sign_ins_recent ON sign_ins(at DESC);
 
+-- A row a task listed for staff, by the task's own id for it, that staff have dealt with. The
+-- task keeps listing it while its cause remains; it no longer counts as needing anyone.
+CREATE TABLE IF NOT EXISTS handled_items (
+    task        TEXT NOT NULL,
+    item        TEXT NOT NULL,
+    staff_email TEXT NOT NULL,
+    at          TEXT NOT NULL,
+    PRIMARY KEY (task, item)
+);
+
 CREATE TABLE IF NOT EXISTS interface_warnings (
     operation TEXT PRIMARY KEY,
     interface_id TEXT NOT NULL,
@@ -285,6 +295,27 @@ class Storage:
                 "SELECT * FROM task_runs ORDER BY started_at DESC LIMIT ?", (limit,)
             )
         ]
+
+    def mark_handled(self, task: str, item: str, staff_email: str) -> None:
+        """Record that staff dealt with one row a task listed; the first mark stands."""
+        with self._write() as db:
+            db.execute("INSERT OR IGNORE INTO handled_items VALUES (?, ?, ?, ?)",
+                       (task, item, staff_email, now()))
+
+    def handled(self, task: str) -> dict[str, str]:
+        """Each handled row of a task, by its id, with who handled it."""
+        return {row["item"]: row["staff_email"] for row in self.db.execute(
+            "SELECT item, staff_email FROM handled_items WHERE task=?", (task,))}
+
+    def open_for_staff(self, run: TaskRun) -> list[dict[str, str]]:
+        """The rows of a run's `for_staff` that still need someone.
+
+        A row with no `id` can't be marked handled, so it stays open until the task stops
+        listing it.
+        """
+        rows: list[dict[str, str]] = (run.detail or {}).get("for_staff", [])
+        done = self.handled(run.task)
+        return [row for row in rows if not row.get("id") or row["id"] not in done]
 
     def run(self, run_id: str) -> TaskRun | None:
         row = self.db.execute(

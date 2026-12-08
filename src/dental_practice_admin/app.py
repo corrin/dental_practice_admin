@@ -18,9 +18,11 @@ from chatkit.server import StreamingResult
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
 from dental_practice_admin import akahu, schedules, task_files
+from dental_practice_admin.audit import Audit
 from dental_practice_admin.auth import (
     SESSION_MAX_AGE_SECONDS,
     AccessControl,
@@ -245,7 +247,31 @@ def run_detail(
     return render(request, "run.html", staff, configured, store, run=run,
                   title=task_files.title(configured, run.task),
                   has_audit=(configured.data_dir / "audits" / f"{run_id}.jsonl").is_file(),
-                  has_printable=printable_path(configured, run_id).is_file())
+                  has_printable=printable_path(configured, run_id).is_file(),
+                  handled=store.handled(run.task))
+
+
+class Handled(BaseModel):
+    """One row of a run's `for_staff`, by the id the task gave it."""
+
+    item: str = Field(min_length=1)
+
+
+@router.post("/runs/{run_id}/handled")
+def mark_handled(
+    run_id: str,
+    handled: Handled,
+    staff: CurrentStaff,
+    configured: Annotated[Settings, Depends(settings)],
+    store: Annotated[Storage, Depends(storage)],
+) -> dict[str, bool]:
+    """Staff have dealt with one listed row, so it stops counting toward the banner."""
+    run = visible_run(store, run_id, staff)
+    if not any(row.get("id") == handled.item for row in (run.detail or {}).get("for_staff", [])):
+        raise HTTPException(status_code=404, detail="That row is not in this run")
+    Audit(configured, run_id).write("handled", item=handled.item, initiator=staff.email)
+    store.mark_handled(run.task, handled.item, staff.email)
+    return {"saved": True}
 
 
 # The printable page is the task's own HTML, so it runs nothing: inline styles and inline

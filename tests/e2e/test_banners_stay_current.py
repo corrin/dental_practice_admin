@@ -86,3 +86,23 @@ def test_a_page_that_cannot_reach_the_app_says_so_until_it_can_again(
     page.unroute("**/banners")
     page.clock.fast_forward(AFTER_ONE_CHECK)
     expect(page.get_by_test_id("banners-stale")).to_have_count(0)
+
+
+def test_staff_mark_a_listed_row_handled_and_the_banner_counts_one_fewer(
+    page: Page, spine: dict[str, str],
+) -> None:
+    store = Storage(settings(Path(spine["ADMIN_DATA_ROOT"])).database_path)
+    run_id = store.start_run("text_check", "scheduler", "fake")
+    try:
+        store.finish_run(run_id, Outcome.SUCCEEDED, Coverage.COMPLETE, "2 texts did not go",
+                         {"for_staff": [{"patient": "Fake Patient", "id": "fake-message-a"},
+                                        {"patient": "Fake Other", "id": "fake-message-b"}]})
+        page.goto(f"{spine['APP_URL']}/runs/{run_id}")
+        expect(page.get_by_test_id("staff-attention")).to_contain_text("2 for staff to fix")
+        page.locator('[data-handle="fake-message-a"]').click()
+        expect(page.get_by_test_id("handled")).to_contain_text("Handled by")
+        expect(page.get_by_test_id("staff-attention")).to_contain_text("1 for staff to fix")
+    finally:
+        store.db.execute("DELETE FROM task_runs WHERE run_id=?", (run_id,))
+        store.db.execute("DELETE FROM handled_items WHERE task='text_check'")
+        store.close()

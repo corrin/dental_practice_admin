@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from dental_practice_admin import scripts
+from dental_practice_admin import schedules, scripts
 from dental_practice_admin.app import create_app
 from dental_practice_admin.storage import Coverage, Outcome, Storage
 from tests.settings import fake_settings
@@ -323,3 +323,45 @@ def test_a_result_reads_plainly_with_technical_details_closed(pages: Pages) -> N
     assert run_id not in plain and "appointments" not in plain
     assert run_id in technical and "appointments" in technical
     assert re.search(r"<details[^>]*technical-details\"\s*>", body)
+
+
+TEXTS = [{"patient": "Fake Dummy", "problem": "Text not sent", "id": "message-a"},
+         {"patient": "Fake Other", "problem": "Text not sent", "id": "message-b"},
+         {"patient": "Every patient", "problem": "Texts aren't going out", "id": ""}]
+
+
+def test_a_row_staff_have_handled_stops_counting_and_says_who_handled_it(pages: Pages) -> None:
+    _launcher_checked(pages, timedelta(minutes=1))
+    run_id = _ran(pages, "succeeded", "complete", {"for_staff": TEXTS})
+    assert "Fake report: 3 for staff to fix" in pages.client.get("/").text
+    page = pages.client.get(f"/runs/{run_id}").text
+    # Rows the task gave an id can be marked handled; one without an id stays until it clears.
+    assert page.count("data-handle=") == 2
+
+    response = pages.client.post(f"/runs/{run_id}/handled", json={"item": "message-a"})
+
+    assert response.status_code == 200
+    assert "Fake report: 2 for staff to fix" in pages.client.get("/").text
+    page = pages.client.get(f"/runs/{run_id}").text
+    assert 'data-automation-id="handled"' in page and "Handled by" in page
+    # The next run still lists the text; it stays handled because the task's id is the same.
+    later = _ran(pages, "succeeded", "complete", {"for_staff": TEXTS})
+    assert "Fake report: 2 for staff to fix" in pages.client.get("/").text
+    assert "Handled by" in pages.client.get(f"/runs/{later}").text
+
+
+def test_only_a_row_the_run_listed_can_be_marked_handled(pages: Pages) -> None:
+    run_id = _ran(pages, "succeeded", "complete", {"for_staff": TEXTS})
+    assert pages.client.post(f"/runs/{run_id}/handled",
+                             json={"item": "message-z"}).status_code == 404
+    assert pages.client.post(f"/runs/{run_id}/handled", json={"item": ""}).status_code == 422
+    assert pages.store.handled("fake_report") == {}
+
+
+def test_a_run_whose_rows_are_all_handled_reports_healthy(pages: Pages) -> None:
+    run_id = _ran(pages, "succeeded", "complete", {"for_staff": TEXTS[:2]})
+    run = pages.store.run(run_id)
+    assert not schedules.healthy(pages.store, run)
+    for item in ("message-a", "message-b"):
+        pages.store.mark_handled("fake_report", item, "fake-staff")
+    assert schedules.healthy(pages.store, run)
