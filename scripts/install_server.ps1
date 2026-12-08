@@ -79,6 +79,8 @@ if (Test-Path $bridgeSettings) {
 if (Select-String -Path .env -Pattern '^[A-Z_]+=.*\.\.\.' -Quiet) { throw "$root\.env still has a '...' value: fill it in, then run this again." }
 $adminHost = (Get-Content .env | Where-Object { $_ -match '^ADMIN_HOST=' }) -replace '^ADMIN_HOST=' -replace '"'
 if (-not $adminHost) { throw "Add ADMIN_HOST=<the public hostname> to $root\.env (deploy\production.env.example says more), then run this again." }
+# Checked before upgrading: the launcher refuses automatic runs without it.
+if (-not (Select-String -Path .env -Pattern '^ADMIN_HEALTHCHECKS_PING_URL="?https://' -Quiet)) { throw "Add ADMIN_HEALTHCHECKS_PING_URL=https://hc-ping.com/<ping key> to $root\.env (deploy\production.env.example says more), then run this again." }
 Run icacls .env /inheritance:r /grant:r 'SYSTEM:F' 'Administrators:F' "$($account):R"
 
 # Stopping the app ends any run mid-write: pause the launcher, and refuse while a run is in progress.

@@ -49,6 +49,12 @@ let shown = banners.innerHTML;
 setInterval(async () => {
   try {
     const response = await fetch('/banners', {redirect: 'error'});
+    // Sign-in lasts a fixed time, so a page left open all day is signed out the next morning.
+    if (response.status === 401) {
+      banners.innerHTML = shown = '<p class="banner" role="alert" data-automation-id="banners-signed-out">'
+        + "You've been signed out, so warnings are not showing. Reload the page and sign in.</p>";
+      return;
+    }
     if (!response.ok) throw new Error(String(response.status));
     const answer = new DOMParser().parseFromString(await response.text(), 'text/html')
       .getElementById('staff-banners');

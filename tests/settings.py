@@ -53,6 +53,7 @@ FAKE_SETTINGS: dict[str, Any] = {
     "chatkit_domain_key": "domain_pk_localhost",
     "public_base_url": "",
     "sms_bridge_url": "https://fake-sms-bridge.invalid",
+    "healthchecks_ping_url": SecretStr("https://fake-healthchecks.invalid/fake-ping-key"),
     **FAKE_AKAHU_SETTINGS,
     **FAKE_SMS_BRIDGE_SETTINGS,
 }

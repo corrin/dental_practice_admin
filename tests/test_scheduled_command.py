@@ -2,9 +2,12 @@
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx2 as httpx
 import pytest
+from pydantic import SecretStr
 
 from dental_practice_admin import schedules, task_files
+from dental_practice_admin.config import ConfigurationError, Settings
 from dental_practice_admin.storage import Coverage, Outcome, Storage
 from tests.test_automation import settings
 from tests.test_task_lifecycle import REVISION, install_fake
@@ -74,3 +77,75 @@ def test_unreachable_repository_keeps_installed_tasks_running_and_tells_staff(
         assert schedules.attention(configured, store) == []
     finally:
         store.close()
+
+
+def _due_now(tmp_path: Path, result: str) -> Settings:
+    """A fake task scheduled and due now, whose run returns `result` (a Python expression)."""
+    configured = settings(tmp_path)
+    install_fake(tmp_path)
+    (configured.data_dir / "installed" / "fake_report" / REVISION / "source.txt").write_text(
+        f"async def run(services, inputs):\n    return {result}\n", encoding="utf-8")
+    schedule = schedules.Schedule(name="fake_report", inputs={"numbers": [7]})
+    schedules.save(configured, schedule, "fake-staff")
+    with schedules.open_schedules(configured) as scheduler:
+        scheduler.get_job(schedule.id).modify(
+            next_run_time=datetime.now(UTC) - timedelta(seconds=1))
+    return configured
+
+
+def _healthchecks(seen: list[httpx.Request], status: int = 200) -> httpx.MockTransport:
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(status, text="OK")
+    return httpx.MockTransport(respond)
+
+
+@pytest.mark.parametrize("result,reported", [
+    ("{'summary': 'Backed up', 'detail': {'for_staff': []}, 'coverage': 'complete'}",
+     "/fake-ping-key/fake_report"),
+    ("{'summary': 'Backup failed', 'detail': {'for_staff': [{'problem': 'Fake Patient'}]},"
+     " 'coverage': 'complete'}", "/fake-ping-key/fake_report/fail"),
+    ("{'summary': 'Half done', 'detail': {}, 'coverage': 'partial'}",
+     "/fake-ping-key/fake_report/fail"),
+])
+async def test_the_owner_hears_from_outside_whether_each_automatic_run_needed_nobody(
+        tmp_path: Path, result: str, reported: str) -> None:
+    configured = _due_now(tmp_path, result)
+    seen: list[httpx.Request] = []
+    await schedules.run_due(configured, transport=_healthchecks(seen))
+    assert [request.url.path for request in seen] == [reported, "/fake-ping-key/launcher"]
+    assert all(request.url.params["create"] == "1" for request in seen)
+    # Run details can name patients, so nothing but the check's name leaves the practice.
+    assert all(request.content == b"" for request in seen)
+
+
+async def test_a_missed_run_is_reported_as_failed(tmp_path: Path) -> None:
+    configured = _due_now(tmp_path, "{'summary': 'x', 'detail': {}, 'coverage': 'complete'}")
+    seen: list[httpx.Request] = []
+    late = datetime.now(UTC) + timedelta(seconds=schedules.POLL_SECONDS * 3)
+    await schedules.run_due(configured, at=late, transport=_healthchecks(seen))
+    assert seen[0].url.path == "/fake-ping-key/fake_report/fail"
+
+
+async def test_healthchecks_being_down_changes_no_run_and_is_recorded(tmp_path: Path) -> None:
+    configured = _due_now(tmp_path, "{'summary': 'x', 'detail': {}, 'coverage': 'complete'}")
+    seen: list[httpx.Request] = []
+    assert await schedules.run_due(configured, transport=_healthchecks(seen, 503)) == 0
+    store = Storage(configured.database_path)
+    try:
+        [run] = store.recent_runs()
+        assert run.outcome is Outcome.SUCCEEDED
+    finally:
+        store.close()
+    record = (configured.data_dir / "audits" / "healthchecks-failed.jsonl").read_text(
+        encoding="utf-8")
+    assert "HTTPStatusError" in record and "fake-ping-key" not in record
+
+
+def test_the_launcher_refuses_to_run_tasks_nobody_outside_would_hear_about(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    configured = settings(tmp_path).model_copy(
+        update={"healthchecks_ping_url": SecretStr("")})
+    monkeypatch.setattr(schedules, "Settings", lambda: configured)
+    with pytest.raises(ConfigurationError, match="ADMIN_HEALTHCHECKS_PING_URL"):
+        schedules.main()
