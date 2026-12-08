@@ -27,13 +27,30 @@
 {% if run.detail and run.detail.for_staff %}
 <h2 class="h5 mt-4">For staff to fix</h2>
 <table data-automation-id="for-staff">
-  {% set columns = run.detail.for_staff[0] | reject("equalto", "href") | list %}
+  {% set columns = run.detail.for_staff[0] | reject("in", ["href", "id"]) | list %}
   <tr>{% for key in columns %}<th>{{ key | replace("_", " ") | capitalize }}</th>{% endfor %}<th></th></tr>
   {% for row in run.detail.for_staff %}
-  <tr>{% for key in columns %}<td>{{ row[key] }}</td>{% endfor %}
-    <td>{% if row.href %}<a href="{{ row.href }}">Open</a>{% endif %}</td></tr>
+  <tr{% if row.id and row.id in handled %} class="quiet"{% endif %}>{% for key in columns %}<td>{{ row[key] }}</td>{% endfor %}
+    <td>{% if row.href %}<a href="{{ row.href }}">Open</a>{% endif %}
+      {% if row.id and row.id in handled %}<span data-automation-id="handled">Handled by {{ handled[row.id] }}</span>
+      <button class="btn btn-sm btn-link" type="button" data-unhandle="{{ row.id }}">Undo</button>
+      {% elif row.id %}<button class="btn btn-sm btn-outline-secondary" type="button" data-handle="{{ row.id }}">Mark handled</button>{% endif %}</td></tr>
   {% endfor %}
 </table>
+<script>
+  // A handled row stops counting toward the warning banner; the task may still list it.
+  for (const button of document.querySelectorAll('[data-handle], [data-unhandle]')) {
+    const action = button.dataset.handle ? 'handled' : 'unhandled';
+    button.onclick = async () => {
+      button.disabled = true;
+      const response = await fetch('/runs/{{ run.run_id }}/' + action, {method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({item: button.dataset.handle || button.dataset.unhandle})});
+      if (response.ok) location.reload();
+      else { button.disabled = false; button.textContent = 'Not saved; try again'; }
+    };
+  }
+</script>
 {% endif %}
 
 <details class="mt-4" data-automation-id="technical-details"><summary class="quiet">Technical details</summary>

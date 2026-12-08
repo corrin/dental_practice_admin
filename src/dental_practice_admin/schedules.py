@@ -110,8 +110,8 @@ def attention(settings: Settings, store: Storage) -> list[dict[str, str]]:
         if run.outcome is not Outcome.RUNNING and not run.is_trustworthy:
             notes.append({"text": f"{title}: the last automatic run did not complete",
                           "href": f"/runs/{run.run_id}"})
-        if run.detail and run.detail.get("for_staff"):
-            notes.append({"text": f"{title}: {len(run.detail['for_staff'])} for staff to fix",
+        if open_rows := store.open_for_staff(run):
+            notes.append({"text": f"{title}: {len(open_rows)} for staff to fix",
                           "href": f"/runs/{run.run_id}"})
     return notes
 
@@ -171,10 +171,9 @@ def task_lock(settings: Settings, name: str) -> portalocker.Lock:
     return portalocker.Lock(str(folder / f"task-{name}.lock"), timeout=0)
 
 
-def healthy(run: TaskRun | None) -> bool:
-    """Whether a run needs nobody: complete, and nothing in it for staff to fix."""
-    return run is not None and run.is_trustworthy and not (
-        run.detail and run.detail.get("for_staff"))
+def healthy(store: Storage, run: TaskRun | None) -> bool:
+    """Whether a run needs nobody: complete, and nothing in it still open for staff."""
+    return run is not None and run.is_trustworthy and not store.open_for_staff(run)
 
 
 async def run_due(settings: Settings, at: datetime | None = None, claim_wait: float = 30,
@@ -264,7 +263,8 @@ async def run_due(settings: Settings, at: datetime | None = None, claim_wait: fl
         failed += sum(outcomes)
         Audit(settings, "launcher").write("checked", failures=failed)
         for name, identifier in settled:
-            await healthchecks.report(settings, name, healthy(store.run(identifier)), transport)
+            await healthchecks.report(settings, name, healthy(store, store.run(identifier)),
+                                      transport)
         await healthchecks.report(settings, "launcher", True, transport)
     finally:
         for lock, _claimed in pending.values():
