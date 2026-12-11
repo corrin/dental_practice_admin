@@ -52,21 +52,40 @@ question). Update this file when a check confirms or overturns something.
     task that made it was removed on 12 Dec.
 - Confirmed (server session, 2026-12-12): nothing inside this VM copies data offsite. The Azure
   backup agent and IDrive are removed; Google Drive for desktop is installed but not signed in.
-  This says nothing about the host's backups.
+  The host's IDrive backs up the whole VM offsite nightly (see below).
 - Confirmed (server session, 2026-12-12): Windows Update doesn't restart the VM while a user is
   signed in; the "Weekly maintenance reboot" task restarts it on Sundays at 03:00.
 
 ### Hyper-V host (NUC)
 
-- Confirmed (Corrin, 2026-12-12): most backups run here, including Google Drive, IDrive and
-  weekly USB backups.
 - Confirmed (server session, 2026-12-12): not reachable from OPENDENTAL (no ping, no shares).
   OPENDENTAL's only Windows Server Backup records are from July 2018, to `\\HYPERVISOR\bkp`.
-- Unknown, to check on the host:
-  - Which backup tools run, and each one's last successful run.
-  - What each covers: whole-VM export, the VHDX files, or folders on E:.
-  - Whether anything copies the Romexis `.BAK` files and the 2 Oct Open Dental backup offsite.
-  - Schedules, the USB rotation, and where the drives are kept.
+- Confirmed (host session, 2026-12-12, non-elevated, read-only; `wbadmin` and the Hyper-V
+  cmdlets were denied), IDrive 7.0.0.63 runs as a service with three daily backup sets:
+  - IDrive's Hyper-V backup of the OPENDENTAL VM to the cloud, 23:57, incremental: both disks
+    (`Open Dental.vhdx`, 126.6 GB; `Image Storage.vhdx`, 284.75 GB) and the VM configuration.
+    It succeeded every night of the 14 checked except 3 Dec (internet failure) and 4 Dec (no
+    record); the last success finished 12 Dec 05:27 (411.35 GB). This is the offsite copy of
+    everything on OPENDENTAL, the Romexis and Open Dental backups on E: included. It stages to
+    `C:\backups\temporary` (about 411 GB).
+  - A local set to `C:\IDriveLocal`, about 05:18, succeeding daily, last 12 Dec 05:30. Its
+    source list wasn't inspected.
+  - "Default BackupSet" to the cloud, 22:08: fails every night since at least 27 Nov with
+    "no files to backup". It is empty or misconfigured.
+- Confirmed (host session, 2026-12-12): Google Drive is not installed on the host. The only
+  Google Drive backup ever ran inside OPENDENTAL, and that has been broken since about 3 Oct.
+- Confirmed (host session, 2026-12-12): USB drive D: (Samsung T9, 1863 GB, 217 GB free) holds
+  four manual whole-VM exports: 12 Sep (marked KEEP), 18 Oct, 8 Nov and 15 Nov. No scheduled
+  task makes them, so they're not weekly; the newest is four weeks old. Older exports from
+  28 Mar and 19 Apr are on `C:\backups`.
+- Confirmed (host session, 2026-12-12): C: has 52 GB free of 1675 GB. The running VMs, IDrive's
+  staging copy and its local set all share that one NVMe disk.
+- Unknown:
+  - Whether OPENDENTAL's E: is `Image Storage.vhdx` (very likely: the host has no disk to pass
+    through), pending `Get-VMHardDiskDrive` from an elevated shell.
+  - What the IDrive local set covers.
+  - Whether a restore from IDrive's Hyper-V backup has ever been tested.
+  - Where the USB drive is kept between exports.
 
 ### Reception PC
 
