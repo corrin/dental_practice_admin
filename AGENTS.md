@@ -2,6 +2,11 @@
 
 Read [`docs/adr/README.md`](docs/adr/README.md) before non-trivial work. An ADR wins over habit.
 
+Before work or claims about one of the practice's machines (the server, its Hyper-V host,
+backups), read `docs/infrastructure.md` in the practice's private task repository
+(`ADMIN_TASK_REPOSITORY`), and record there what you confirmed. Machine details stay out of this
+repository.
+
 Before work that touches Principle's website or Firestore, read
 [`docs/principle/README.md`](docs/principle/README.md), and add what the task learned when it
 is done.
