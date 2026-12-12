@@ -294,6 +294,13 @@ async def record_firestore(settings: Settings, capture: Capture,
         found("calendarEvents", await firestore.read("", query(
             "calendarEvents", ("event.from", "GREATER_THAN_OR_EQUAL", stamp(start)),
             ("event.from", "LESS_THAN", stamp(start + timedelta(days=7))))))
+        # Only a roster item edited on the calendar carries `scheduleRef`, and a week may hold
+        # none, so one such event is read on its own.
+        found("calendarEvents", await firestore.read("", {"structuredQuery": {
+            "from": [{"collectionId": "calendarEvents"}],
+            "where": {"unaryFilter": {"field": {"fieldPath": "scheduleRef"},
+                                      "op": "IS_NOT_NULL"}},
+            "limit": 1}}))
     finally:
         await firestore.aclose()
 

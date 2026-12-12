@@ -40,9 +40,12 @@ def failure(message_id: str, patient_id: str | None, phone: str, hours_ago: floa
 
 
 def seed() -> list[dict[str, Any]]:
-    """A failure for a patient of the fake Principle, and one for a number with no patient."""
-    return [failure("fake-sms-001", "fake-patient-001", "+64210000001", 2),
-            failure("fake-sms-002", None, "+64210000099", 1)]
+    """A failure for a patient of the fake Principle.
+
+    The bridge sends a null `patientId` when no patient has the number, but production has not
+    been recorded sending one, so tests that need it build it with `failure`.
+    """
+    return [failure("fake-sms-001", "fake-patient-001", "+64210000001", 2)]
 
 
 class FakeSmsBridge:
