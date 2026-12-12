@@ -10,7 +10,8 @@ trusted developer account. The review prompts guard the candidate run and public
     uv run python -m skills.chat-promotion.rehearse
 
 This uses the configured model and the local fake Principle. For an explicitly authorised
-live read, append `--production YYYY-MM-DD` for a completed Auckland day. Staging is stale.
+live read, append `--production YYYY-MM-DD` for a day with completed visits. Staging is stale.
+Use `--zone Area/City` for a practice outside the synthetic day's Pacific/Auckland zone.
 Keep the terminal private. The temporary data directory under ADMIN_DATA_ROOT is removed
 on exit. The check calls the ChatKit server and application operations directly. To check
 the browser separately run `uv run pytest -m smoke tests/smoke/test_pages_actually_launch.py`.

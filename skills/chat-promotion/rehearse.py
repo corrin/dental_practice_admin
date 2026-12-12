@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import SecretStr
 from scripts.try_task import fake_principle
+from tests.servers import DIARY_DATE
 
 from dental_practice_admin import chat, saved_scripts, scripts, task_files
 from dental_practice_admin.auth import StaffUser
@@ -23,7 +24,7 @@ from dental_practice_admin.storage import Storage
 USER = StaffUser(email="review@example.invalid", name="Promotion rehearsal")
 
 
-async def prepare(settings, day):
+async def prepare(settings, day, zone):
     """Follow the action attached to the answer, including its selected answer ID."""
     with closing(SqliteChatStore(settings.database_path)) as store:
         server = chat.StaffChatServer(store, chat.ChatDeps(settings, chat.model_for(settings)))
@@ -36,7 +37,7 @@ async def prepare(settings, day):
                     if line.startswith(b"data: {")]
 
         question = (
-            f"How many distinct patients did we see on {day} in Pacific/Auckland? "
+            f"How many distinct patients did we see on {day} in {zone}? "
             "Completed appointments only. Use a read-only Python REST report with one "
             "date input named date. Return aggregate counts only. No writes or browser."
         )
@@ -47,7 +48,10 @@ async def prepare(settings, day):
         print([c["text"] for i in items if i["type"] == "assistant_message" for c in i["content"]])
         with closing(Storage(settings.database_path)) as db:
             runs = db.db.execute("SELECT outcome, coverage FROM task_runs").fetchall()
-            print("Chat attempts:", [tuple(row) for row in runs], flush=True)
+            attempts = [tuple(row) for row in runs]
+            print("Chat attempts:", attempts, flush=True)
+            if attempts != [("succeeded", "complete")]:
+                raise RuntimeError("Expected one complete chat run")
         widget = next(i for i in items if i["type"] == "widget")
         action = widget["widget"]["children"][0]["onClickAction"]
         events = await send("custom_action", thread_id=widget["thread_id"], item_id=widget["id"],
@@ -83,10 +87,10 @@ def publish(settings, script, name, revision):
         print("Closed unmerged and deleted the review branch.")
 
 
-async def rehearse(settings, day):
+async def rehearse(settings, day, zone):
     """Compare the answer with an independent walk without a status filter."""
     settings.data_dir.mkdir(parents=True)
-    start = datetime.combine(day, time.min, ZoneInfo("Pacific/Auckland"))
+    start = datetime.combine(day, time.min, zone)
     end = start + timedelta(days=1)
     async with PrincipleClient(settings) as api:
         patients = {row["patientId"] async for row in api.rows(
@@ -94,8 +98,10 @@ async def rehearse(settings, day):
             query={"from": start.isoformat(), "to": end.isoformat()})
             if row["status"] == "complete" and start <= datetime.fromisoformat(
                 row["event"]["from"]) < end}
+    if not patients or not all(patients):
+        raise ValueError("Choose a day with completed visits and identifiable patients")
     print("Independent count:", len(patients), flush=True)
-    identifier = await prepare(settings, day)
+    identifier = await prepare(settings, day, zone)
     script, data = saved_scripts.candidate(settings, identifier, USER.email)
     print(script.source, json.dumps(data["definition"], indent=2), data["tests"], sep="\n")
     if input("Read-only, patient-free and correct? Type test to run: ") != "test":
@@ -112,15 +118,16 @@ async def rehearse(settings, day):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--production", type=date.fromisoformat, metavar="YYYY-MM-DD")
+    parser.add_argument("--zone", type=ZoneInfo, default="Pacific/Auckland")
     args = parser.parse_args()
     with TemporaryDirectory(dir=Settings().data_root) as root:
         if args.production:
             config = Settings(environment=Environment.PRODUCTION, data_root=Path(root))
-            asyncio.run(rehearse(config, args.production))
+            asyncio.run(rehearse(config, args.production, args.zone))
         else:
             with fake_principle() as url:
                 config = Settings(environment=Environment.FAKE, data_root=Path(root),
                                   api_key=SecretStr(FAKE_API_KEY), api_base_url=url,
                                   practice_id=FAKE_PRACTICE_ID)
-                asyncio.run(rehearse(config, date(2026, 9, 28)))
+                asyncio.run(rehearse(config, date.fromisoformat(DIARY_DATE), args.zone))
 
