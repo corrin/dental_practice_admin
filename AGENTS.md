@@ -11,6 +11,9 @@ Before work that touches Principle's website or Firestore, read
 [`docs/principle/README.md`](docs/principle/README.md), and add what the task learned when it
 is done.
 
+For a disposable chat-to-PR report check, use
+[`chat-promotion`](skills/chat-promotion/SKILL.md).
+
 For Principle staging browser experiments, read
 [`skills/principle-staging-browser/SKILL.md`](skills/principle-staging-browser/SKILL.md).
 
