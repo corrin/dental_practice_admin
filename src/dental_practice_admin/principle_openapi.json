@@ -67,6 +67,16 @@
           "type": "string"
         }
       },
+      "includeDeleted": {
+        "description": "",
+        "in": "query",
+        "name": "includeDeleted",
+        "required": false,
+        "schema": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
       "invoiceId": {
         "description": "",
         "in": "path",
@@ -1210,6 +1220,10 @@
           "currency": {
             "$ref": "#/components/schemas/Currency"
           },
+          "deleted": {
+            "description": "",
+            "type": "boolean"
+          },
           "due": {
             "format": "date-time",
             "type": "string"
@@ -1553,6 +1567,10 @@
           "id": {
             "type": "string"
           },
+          "mergedIntoPatientId": {
+            "description": "",
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -1575,6 +1593,9 @@
             "$ref": "#/components/schemas/PatientReferralSource",
             "description": ""
           },
+          "status": {
+            "$ref": "#/components/schemas/PatientStatus"
+          },
           "tags": {
             "items": {
               "$ref": "#/components/schemas/NamedReference"
@@ -1591,7 +1612,8 @@
           "name",
           "gender",
           "email",
-          "address"
+          "address",
+          "status"
         ],
         "type": "object"
       },
@@ -1755,6 +1777,18 @@
             "type": "object"
           }
         ]
+      },
+      "PatientStatus": {
+        "description": "",
+        "enum": [
+          "lead",
+          "active",
+          "blocked",
+          "inactive",
+          "deceased"
+        ],
+        "title": "PatientStatus",
+        "type": "string"
       },
       "PatientUpdatedPayload": {
         "description": "",
@@ -2157,6 +2191,10 @@
           "currency": {
             "$ref": "#/components/schemas/Currency"
           },
+          "deleted": {
+            "description": "",
+            "type": "boolean"
+          },
           "description": {
             "description": "",
             "type": "string"
@@ -2208,6 +2246,8 @@
               "smartpayQR",
               "moh",
               "acc",
+              "commBankSmartHealthPayment",
+              "commBankSmartHealthClaim",
               "verifoneCard"
             ],
             "type": "string"
@@ -2563,6 +2603,16 @@
             "nullable": true,
             "type": "string"
           },
+          "status": {
+            "$ref": "#/components/schemas/TreatmentPlanStatus"
+          },
+          "statusHistory": {
+            "description": "",
+            "items": {
+              "$ref": "#/components/schemas/TreatmentPlanStatusHistoryEntry"
+            },
+            "type": "array"
+          },
           "taxInCents": {
             "description": "",
             "type": "integer"
@@ -2588,6 +2638,8 @@
           "id",
           "name",
           "patientId",
+          "status",
+          "statusHistory",
           "treatmentSteps",
           "totalInCents",
           "taxInCents",
@@ -2622,6 +2674,36 @@
           "data"
         ],
         "title": "Treatment Plan Created Payload",
+        "type": "object"
+      },
+      "TreatmentPlanStatus": {
+        "description": "",
+        "enum": [
+          "draft",
+          "offered",
+          "accepted",
+          "declined",
+          "inProgress",
+          "completed"
+        ],
+        "type": "string"
+      },
+      "TreatmentPlanStatusHistoryEntry": {
+        "description": "",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/TreatmentPlanStatus"
+          },
+          "updatedAt": {
+            "description": "",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "updatedAt"
+        ],
         "type": "object"
       },
       "TreatmentPlanUpdatedPayload": {
@@ -3395,6 +3477,9 @@
             "$ref": "#/components/parameters/updatedTo"
           },
           {
+            "$ref": "#/components/parameters/includeDeleted"
+          },
+          {
             "$ref": "#/components/parameters/limit"
           },
           {
@@ -3976,6 +4061,7 @@
     },
     "/v1/patients/{patientId}": {
       "get": {
+        "description": "",
         "operationId": "getPatient",
         "parameters": [
           {
@@ -4309,7 +4395,7 @@
                 "operationId": "getAppointment",
                 "parameters": {
                   "appointmentId": "$response.body#/id",
-                  "patientId": "$request.path.patientId"
+                  "patientId": "$response.body#/patientId"
                 }
               }
             }
@@ -6024,6 +6110,15 @@
             "$ref": "#/components/parameters/patientId"
           },
           {
+            "description": "",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TreatmentPlanStatus"
+            }
+          },
+          {
             "$ref": "#/components/parameters/limit"
           },
           {
@@ -6915,6 +7010,9 @@
             "$ref": "#/components/parameters/updatedTo"
           },
           {
+            "$ref": "#/components/parameters/includeDeleted"
+          },
+          {
             "$ref": "#/components/parameters/limit"
           },
           {
@@ -6994,6 +7092,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TreatmentPlanStatus"
             }
           },
           {

@@ -30,7 +30,8 @@ async def test_patient_without_practice_field_requires_scoped_id_match(
     fake_settings: Settings, in_scope: bool,
 ) -> None:
     patient = {"id": "fake-patient", "name": "Fake Dummy", "email": "fake@example.invalid",
-               "gender": "notSpecified", "address": "Fake address", "dateOfBirth": "2000-01-01"}
+               "gender": "notSpecified", "address": "Fake address", "dateOfBirth": "2000-01-01",
+               "status": "active"}
     requests = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -52,7 +53,7 @@ async def test_patient_without_practice_field_requires_scoped_id_match(
         else:
             with pytest.raises(CallError, match="outside"):
                 await client.call("updatePatient", {
-                    **{k: v for k, v in patient.items() if k != "id"},
+                    **{k: v for k, v in patient.items() if k not in {"id", "status"}},
                     "patientId": patient["id"], "address": "Fake edit"})
     assert all(request.method == "GET" for request in requests)
 
@@ -287,6 +288,7 @@ async def test_a_new_patient_search_never_finds_is_refused_once_the_lag_has_pass
     """Waiting out the search lag never brings a patient outside the practice into it."""
     patient = {"id": "fake-new", "name": "Fake Newcomer", "email": "fake@example.invalid",
                "gender": "notSpecified", "address": "", "dateOfBirth": "2000-01-01",
+               "status": "active",
                "createdAt": (datetime.now(UTC) - SEARCH_LAG + timedelta(seconds=1)).isoformat()}
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -306,6 +308,7 @@ async def test_a_patient_just_renamed_is_read_once_search_catches_up(
     renamed = datetime.now(UTC).isoformat()
     patient = {"id": "fake-renamed", "name": "Fake Renamed", "email": "fake@example.invalid",
                "gender": "notSpecified", "address": "", "dateOfBirth": "2000-01-01",
+               "status": "active",
                "createdAt": "2020-01-01T00:00:00+00:00", "updatedAt": renamed}
     searches = 0
 

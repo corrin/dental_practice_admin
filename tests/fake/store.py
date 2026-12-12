@@ -579,7 +579,7 @@ def _render_patient(row: sqlite3.Row) -> dict[str, object]:
         "email": row["email"], "address": row["address"],
         "contactNumbers": ([{"label": "mobile", "number": row["phone"]}]
                            if row["phone"] is not None else []),
-        "tags": [],
+        "tags": [], "status": "active",
         "createdAt": wire(row["created_at"]),
         "updatedAt": wire(row["updated_at"])}
     if row["date_of_birth"] is not None:

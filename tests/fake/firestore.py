@@ -6,9 +6,9 @@ patient created through `POST /v1/patients` is the patient `patients/{id}` retur
 appointment's timeline card follows its row.
 
 Served: single-document reads and `:runQuery` over one collection, with `EQUAL`, the range
-operators and `AND`. Anything else -- another collection, `orderBy`, `limit`, a unary or `OR`
-filter, a collection group, an aggregation -- raises, as the API routes do, because a fake that
-quietly ignores part of a query answers a different question.
+operators, `IS_NOT_NULL`, `AND` and `limit`. Anything else -- another collection, `orderBy`,
+another unary or an `OR` filter, a collection group, an aggregation -- raises, as the API
+routes do, because a fake that quietly ignores part of a query answers a different question.
 
 Firebase sign-in and token refresh answer here too, at the paths Google serves them on. The
 fake has no accounts: it signs in any caller and then insists on the token it issued.
@@ -360,25 +360,31 @@ def matcher(where: dict[str, Any] | None) -> Callable[[Fields], bool]:
             raise FirestoreUnhandledError(f"the fake Firestore applies AND, not {body['op']}")
         parts = [matcher(f) for f in body["filters"]]
         return lambda fields: all(part(fields) for part in parts)
+    if kind == "unaryFilter":
+        if body["op"] != "IS_NOT_NULL":
+            raise FirestoreUnhandledError(f"the fake Firestore does not apply {body['op']}")
+        return lambda fields: value_at(fields, body["field"]["fieldPath"]) is not None
     if kind != "fieldFilter":
         raise FirestoreUnhandledError(f"the fake Firestore does not apply {kind}")
     if body["op"] not in OPERATORS:
         raise FirestoreUnhandledError(f"the fake Firestore does not apply {body['op']}")
     test, path, wanted = OPERATORS[body["op"]], body["field"]["fieldPath"], decode(body["value"])
 
-    def predicate(fields: Fields) -> bool:
-        value: Any = fields
-        for part in path.split("."):
-            value = value.get(part) if isinstance(value, dict) else None
-        return test(comparable(value), wanted)
-    return predicate
+    return lambda fields: test(comparable(value_at(fields, path)), wanted)
+
+
+def value_at(fields: Fields, path: str) -> Any:
+    value: Any = fields
+    for part in path.split("."):
+        value = value.get(part) if isinstance(value, dict) else None
+    return value
 
 
 def run_query(store: FakeStore, parent: str, body: dict[str, Any]) -> list[dict[str, Any]]:
     query = body.get("structuredQuery")
     if query is None or set(body) != {"structuredQuery"}:
         raise FirestoreUnhandledError("the fake Firestore runs structuredQuery only")
-    unapplied = set(query) - {"from", "where"}
+    unapplied = set(query) - {"from", "where", "limit"}
     if unapplied:
         raise FirestoreUnhandledError(f"the fake Firestore does not apply {sorted(unapplied)}")
     (source,) = query["from"]
@@ -388,7 +394,7 @@ def run_query(store: FakeStore, parent: str, body: dict[str, Any]) -> list[dict[
     read_time = f"{date.today().isoformat()}T00:00:00Z"
     found = [{"document": rendered(path, fields), "readTime": read_time}
              for path, fields in collection(store, parent, source["collectionId"])
-             if keep(fields)]
+             if keep(fields)][:query.get("limit")]
     return found or [{"readTime": read_time}]
 
 
