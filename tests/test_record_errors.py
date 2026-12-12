@@ -19,6 +19,7 @@ from tests.settings import fake_settings
 
 GOOD = {"id": "fake-good", "name": "Fake Dummy", "email": "good@example.invalid",
         "gender": "notSpecified", "address": "Fake address", "dateOfBirth": "2000-01-01",
+        "status": "active",
         "contactNumbers": [{"label": "mobile", "number": "+64210000000"}]}
 BAD = {**GOOD, "id": "fake-bad", "email": "bad@example.invalid",
        "contactNumbers": [{"label": "mobile", "number": "ring mum"}]}
@@ -111,7 +112,7 @@ async def test_a_breaking_patient_outside_the_practice_is_still_refused(
             await client.call("getPatient", {"patientId": "fake-bad"})
         with pytest.raises(CallError):
             await client.call("updatePatient", {
-                **{k: v for k, v in BAD.items() if k != "id"},
+                **{k: v for k, v in BAD.items() if k not in ("id", "status")},
                 "patientId": "fake-bad", "contactNumbers": GOOD["contactNumbers"]})
     assert all(request.method == "GET" for request in sent)
 
@@ -121,7 +122,7 @@ async def test_a_patient_breaking_the_specification_can_be_fixed(tmp_path: Path)
     transport = _principle({"fake-bad": dict(BAD)}, ["fake-bad"], sent)
     async with PrincipleClient(_production(tmp_path), transport=transport) as client:
         fixed = await client.call("updatePatient", {
-            **{k: v for k, v in BAD.items() if k != "id"},
+            **{k: v for k, v in BAD.items() if k not in ("id", "status")},
             "patientId": "fake-bad", "contactNumbers": GOOD["contactNumbers"]})
     assert fixed["contactNumbers"] == GOOD["contactNumbers"]
     assert [r.method for r in sent].count("PATCH") == 1
@@ -157,7 +158,7 @@ async def test_a_write_that_saves_a_patient_with_bad_contact_details_succeeds(
     transport = httpx.MockTransport(lambda _: httpx.Response(201, json=BAD))
     async with PrincipleClient(_production(tmp_path), transport=transport) as client:
         created = await client.call("createPatient", {
-            k: v for k, v in GOOD.items() if k not in ("id", "address")})
+            k: v for k, v in GOOD.items() if k not in ("id", "address", "status")})
     assert created == BAD
 
 

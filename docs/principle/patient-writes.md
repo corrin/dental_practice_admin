@@ -12,6 +12,9 @@ tags that are not sent are kept. Only the field changed and `updatedAt` differ a
 - `email` is `format: email`, so this application's client refuses an empty one before sending.
   A patient with no email cannot be updated through the API either.
 - `contactNumbers` is replaced as a whole list. Send every number, in order, to change one.
+- A patient read back carries `status` (`lead`, `active`, `blocked`, `inactive`, `deceased`),
+  which `PatientCreate` does not accept. Build the body from named fields; a patient read and
+  sent back whole is refused by this application's client before anything is sent.
 **Messages:** no SMS or email appears in the patient's `listSMSMessages` or `listEmails`
 after changing their numbers or address.
 **Verified:** [`scripts/patient_write_probe.py`](../../scripts/patient_write_probe.py) on staging
