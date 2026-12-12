@@ -8,6 +8,7 @@ from agents import Agent, RunConfig, Runner
 from agents.tool_context import ToolContext
 from pydantic import BaseModel
 
+from dental_practice_admin import scripts
 from dental_practice_admin.chat import INSTRUCTIONS, model_for
 from dental_practice_admin.config import Settings
 from dental_practice_admin.principle import PrincipleClient, PrincipleError, api_tools
@@ -31,6 +32,17 @@ def appointments(fake_principle: FakePrincipleServer) -> FakePrincipleServer:
         fake_principle.sql("UPDATE appointments SET patient_id = ? WHERE id = ?",
                            (f"fake-patient-{index - 18:03d}", f"fake-appointment-{index:03d}"))
     return fake_principle
+
+
+async def test_chat_paging_example_counts_a_repeat_visitor_once(
+    appointments: FakePrincipleServer, principle_settings: Settings,
+) -> None:
+    appointments.sql("UPDATE appointments SET status = 'complete'")
+    example = INSTRUCTIONS.split("```python", 1)[1].split("```", 1)[0]
+    script = scripts.Script(language="python", source=example, inputs=WINDOW,
+                            owner="staff@example.invalid", thread="example")
+    result = await scripts.execute(principle_settings, script)
+    assert result.detail["count"] == 18
 
 
 @pytest.mark.parametrize("page_size", [20, 100])
