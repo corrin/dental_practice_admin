@@ -128,6 +128,21 @@ async def test_a_block_moved_for_one_day_leaves_the_roster_for_a_calendar_event(
     assert later == []
 
 
+async def test_only_roster_edits_carry_a_schedule_and_limit_keeps_the_first(
+    services: Services,
+) -> None:
+    edited = {"unaryFilter": {"op": "IS_NOT_NULL", "field": {"fieldPath": "scheduleRef"}}}
+    every = await documents(services, "", query("calendarEvents"))
+    roster_edits = await documents(services, "", {"structuredQuery": {
+        "from": [{"collectionId": "calendarEvents"}], "where": edited}})
+    first = await documents(services, "", {"structuredQuery": {
+        "from": [{"collectionId": "calendarEvents"}], "limit": 1}})
+
+    assert any("scheduleRef" not in e for e in every)
+    assert roster_edits == [e for e in every if "scheduleRef" in e] != []
+    assert first == every[:1]
+
+
 @pytest.mark.parametrize("body", [
     query("waitLists"),
     {"structuredQuery": {**query("calendarEvents")["structuredQuery"],
