@@ -25,18 +25,26 @@
 {% endif %}
 
 {% if run.detail and run.detail.for_staff %}
-<h2 class="h5 mt-4">For staff to fix</h2>
-<table data-automation-id="for-staff">
-  {% set columns = run.detail.for_staff[0] | reject("in", ["href", "id"]) | list %}
+{% macro rows_table(rows, automation_id) %}
+<table data-automation-id="{{ automation_id }}">
   <tr>{% for key in columns %}<th>{{ key | replace("_", " ") | capitalize }}</th>{% endfor %}<th></th></tr>
-  {% for row in run.detail.for_staff %}
-  <tr{% if row.id and row.id in handled %} class="quiet"{% endif %}>{% for key in columns %}<td>{{ row[key] }}</td>{% endfor %}
+  {% for row in rows %}
+  <tr>{% for key in columns %}<td>{{ row[key] }}</td>{% endfor %}
     <td>{% if row.href %}<a href="{{ row.href }}">Open</a>{% endif %}
       {% if row.id and row.id in handled %}<span data-automation-id="handled">Handled by {{ handled[row.id] }}</span>
       <button class="btn btn-sm btn-link" type="button" data-unhandle="{{ row.id }}">Undo</button>
       {% elif row.id %}<button class="btn btn-sm btn-outline-secondary" type="button" data-handle="{{ row.id }}">Mark handled</button>{% endif %}</td></tr>
   {% endfor %}
 </table>
+{% endmacro %}
+<h2 class="h5 mt-4">For staff to fix</h2>
+{% if open_rows %}{{ rows_table(open_rows, "for-staff") }}
+{% else %}<p data-automation-id="nothing-to-fix">Nothing for staff to fix.</p>{% endif %}
+{% if handled_rows %}
+<details class="mt-3" data-automation-id="handled-rows"><summary class="quiet">{{ handled_rows | length }} handled</summary>
+{{ rows_table(handled_rows, "handled-table") }}
+</details>
+{% endif %}
 <script>
   // A handled row stops counting toward the warning banner; the task may still list it.
   for (const button of document.querySelectorAll('[data-handle], [data-unhandle]')) {
