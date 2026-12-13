@@ -270,7 +270,7 @@ Principle"** until someone ticks it done. This gap is also listed in
     exclusions with their reason, each with Unreconcile or Undo.
   - **Bank statements** lists every deposit with its status, linked to where it is.
   - **Account transactions** lists every completed Principle payment with the deposit it
-    arrived in, or "Not in a bank deposit" for money Principle expects the bank to show.
+    arrived in, or "Not in a bank deposit" when no reconciled deposit includes it.
 - An exact match with nothing holding it back reconciles itself on Check again, so the todo
   list never asks for a bare OK. Held back: a deposit staff unreconciled, a card day with
   another deposit or a $0.00, deleted or already matched payment, and a transfer matched only
