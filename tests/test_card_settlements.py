@@ -8,6 +8,7 @@ from typing import Any
 
 from dental_practice_admin import akahu, reconcile
 from dental_practice_admin.storage import MatchRefusedError, MatchRow, Storage
+from tests.settings import fake_settings
 
 
 def load_cards(store: Storage) -> None:
@@ -34,6 +35,27 @@ def load_cards(store: Storage) -> None:
     store.update_cache("payment", payments, [], stamp)
     store.update_cache("payment_from", [], [], "2026-09-20")
     store.record_fetch([])
+
+
+def test_automatic_cards_respect_review_and_undo(tmp_path: Path) -> None:
+    settings = fake_settings(tmp_path)
+    store = Storage(settings.database_path)
+    load_cards(store)
+    keys = {d["akahu_id"] for d in store.deposits("open")}
+    store.record_fetch(["Bank unavailable"])
+    reconcile.auto_cards(settings, store, keys)
+    assert not store.deposits("matched")
+    store.record_fetch([])
+    reconcile.auto_cards(settings, store, keys)
+    done = store.deposits("matched")
+    assert len(done) == 61
+    assert {d["method"] for d in done} == {"automatic"}
+    assert all(m["principle_transaction_id"] for d in done for m in d["matches"])
+    store.reopen_deposit(done[0]["akahu_id"], "matched")
+    reconcile.auto_cards(settings, store, keys)
+    assert len(store.deposits("matched")) == 60
+    assert len(store.deposits("open")) == 24
+    store.close()
 
 
 def test_every_card_day_and_difference(tmp_path: Path) -> None:
