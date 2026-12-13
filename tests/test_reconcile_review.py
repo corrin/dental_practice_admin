@@ -90,6 +90,21 @@ def test_direct_deposit_needs_a_unique_name_day_and_amount(db: Storage, tmp_path
     assert 'data-sum="third"' not in page and "Multiple matching payments" in page
 
 
+def test_bill_payment_initial_needs_unique_name_and_receipt(db: Storage, tmp_path: Path) -> None:
+    db.record_deposits([akahu.Deposit("bill", "2026-09-29", 7100, "Bill Payment casey f",
+                                      "casey f", None, None)], STAMP)
+    receipt(db, "old", "Direct Deposit", "2026-09-28", 7100)
+    assert 'data-sum="bill"' not in review(tmp_path)
+    receipt(db, "today", "Direct Deposit", "2026-09-29", 7100)
+    page = review(tmp_path)
+    assert 'data-sum="bill"' in page and "surname initial" in page
+    receipt(db, "other", "Direct Deposit", "2026-09-29", 7100, "two")
+    assert 'data-sum="bill"' not in review(tmp_path)
+    db.update_cache("payment", [], ["other:bill-other"], STAMP)
+    db.update_cache("patient", [("three", "three", {"name": "Casey Fiction"})], [], None)
+    assert 'data-sum="bill"' not in review(tmp_path)
+
+
 def test_partner_reference_overrides_payer_name(db: Storage, tmp_path: Path) -> None:
     db.record_deposits([akahu.Deposit("shared", "2026-12-03", 3000, "Direct Credit",
                                       "Casey Fake", "", "Sam")], STAMP)
