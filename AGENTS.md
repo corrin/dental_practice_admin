@@ -107,6 +107,10 @@ possible, and keep it there.
 - Commit and push the plan, or the first change, as soon as it exists. Open a draft pull request
   then.
 - Commit and push after every step that works. Never end a turn with unpushed commits.
+- Waiting for GitHub CI is optional while other work can proceed. Run focused tests locally
+  as you develop. Run the required local release checks in parallel with CI and continue
+  independent work, including documentation and verification. Use auto-merge when ready.
+  Required checks still gate the merge. Fix failures and confirm the merge before reporting done.
 - Commit everything in the working tree. Don't stash, cherry-pick, rebase, or switch branches
   over uncommitted work, and don't pick files selectively.
 - The description follows [`.github/pull_request_template.md`](.github/pull_request_template.md)
