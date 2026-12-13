@@ -39,7 +39,7 @@
       <div class="mb-2">
         <button class="btn btn-primary btn-sm" data-sum="{{ d.akahu_id }}"
                 data-payments='{{ batch|tojson }}'>OK</button>
-        <strong>Southern Cross</strong> &middot; {{ batch[0].day }}
+        <strong>{{ d.channel or 'Southern Cross' }}</strong> &middot; {{ batch[0].day }}
         &middot; ${{ '{:,.2f}'.format(d.amount_cents / 100) }} matches exactly
         <details>
           <summary>Review {{ batch|length }} payment{{ 's' if batch|length != 1 }}</summary>
@@ -48,10 +48,21 @@
           {% endfor %}</ul>
         </details>
       </div>
+      {% elif d.channel %}
+      <strong>{{ d.channel }}</strong> {{ d.card_day }}
+      {% if d.warning %}
+      <p class="mb-1">{{ d.warning }}</p>
+      {% else %}
+      <p class="mb-1">Principle ${{ '{:,.2f}'.format(d.expected / 100) }} &middot;
+        <strong>${{ '{:,.2f}'.format(d.difference|abs / 100) }}
+        {{ 'more' if d.difference > 0 else 'less' }} in the bank</strong></p>
+      {% endif %}
       {% endif %}
       <a class="btn btn-sm btn-outline-primary" href="/reconcile/{{ d.akahu_id }}">Find &amp; Match</a>
+      {% if d.channel or batch %}<details class="mt-1"><summary>Exclude</summary>{% endif %}
       <input class="form-control form-control-sm d-inline-block w-auto" placeholder="Why it is not a patient payment" data-reason="{{ d.akahu_id }}">
       <button class="btn btn-sm btn-outline-secondary" data-exclude="{{ d.akahu_id }}">Exclude</button>
+      {% if d.channel or batch %}</details>{% endif %}
       {% elif tab == "matched" %}
       {% if d.method %}<span class="tag">{{ d.method|capitalize }}</span>{% endif %}
       <ul class="mb-1">{% for m in d.matches %}

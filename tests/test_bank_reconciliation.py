@@ -336,18 +336,18 @@ def test_southern_cross_needs_the_whole_previous_day(web: TestClient, practice: 
     add("c", 25)
     add("wrong-day", 20, today.isoformat())
     add("wrong-method", 20, method="Cash")
-    assert "data-sum=" not in web.get("/reconcile").text
+    assert 'data-sum="sx"' not in web.get("/reconcile").text
     add("d", 20)
-    assert "data-sum=" not in web.get("/reconcile").text
+    assert 'data-sum="sx"' not in web.get("/reconcile").text
     store.update_cache("patient", [("fake", "fake", {"name": "Example Fake"})], [], None)
     page = web.get("/reconcile").text
-    assert "4 payments" in page and "data-sum=" in page
+    assert "4 payments" in page and 'data-sum="sx"' in page
     assert "wrong-day" not in page and "wrong-method" not in page
     body = {"sum_match": True, "items": [
         {"payment": f"{key}:{key}", "cents": amount}
         for key, amount in zip("abcd", [4000, 4000, 2500, 2000], strict=True)]}
     add("extra", 1)
-    assert "data-sum=" not in web.get("/reconcile").text
+    assert 'data-sum="sx"' not in web.get("/reconcile").text
     assert web.post("/reconcile/sx/match", json=body).status_code == 409
     store.update_cache("payment", [], ["extra:extra"], stamp)
     assert web.post("/reconcile/sx/match", json=body).status_code == 200
@@ -356,7 +356,7 @@ def test_southern_cross_needs_the_whole_previous_day(web: TestClient, practice: 
     assert ">Sum<" in page
     assert page.count(f"Recorded {prior}") == 4
     assert web.post("/reconcile/sx/reopen", json={"status": "matched"}).status_code == 200
-    assert "data-sum=" in web.get("/reconcile").text
+    assert 'data-sum="sx"' in web.get("/reconcile").text
     assert web.post("/reconcile/sx/match", json={"items": body["items"]}).status_code == 200
     page = web.get("/reconcile?tab=matched").text
     assert ">Manual<" in page and ">Sum<" not in page
