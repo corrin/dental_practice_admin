@@ -76,7 +76,8 @@ Check 'Application schedule launcher is configured for unattended execution' {
         throw 'launcher repetition does not match the application polling interval'
     }
     $info = $task | Get-ScheduledTaskInfo
-    if ($info.LastTaskResult -ne 0) { throw "last task result is $($info.LastTaskResult)" }
+    # 267009 is SCHED_S_TASK_RUNNING (0x41301): a run is in progress, not a failure.
+    if ($info.LastTaskResult -notin 0, 267009) { throw "last task result is $($info.LastTaskResult)" }
     if ($info.LastRunTime -lt (Get-Date).AddSeconds(-2 * [int]$pollSeconds)) { throw 'launcher has missed two polling intervals' }
     'registered action and last scheduler outcome verified'
 }
