@@ -60,6 +60,9 @@ async def fetch(settings: Settings, store: Storage,
     except (httpx.HTTPError, akahu.AkahuError) as error:
         problems.append(f"Akahu: {error}")
     try:
+        oldest = store.oldest_open_deposit()
+        if oldest:
+            since = min(since, date.fromisoformat(oldest))
         await _read_principle(settings, store, since - NEAR, principle)
     except (PrincipleError, CallError, httpx.HTTPError) as error:
         problems.append(f"Principle: {error}")
@@ -88,6 +91,9 @@ async def _read_principle(settings: Settings, store: Storage, since: date,
         store.update_cache("invoice", put, drop, began)
 
         mark = store.cache_mark("payment")
+        coverage = store.cache_mark("payment_from")
+        if not coverage or since.isoformat() < coverage:
+            mark = None
         start = datetime.combine(since, datetime.min.time(), akahu.NZ).isoformat()
         put, drop = [], []
         async for payment in client.rows(
@@ -99,6 +105,8 @@ async def _read_principle(settings: Settings, store: Storage, since: date,
             else:
                 drop.append(key)
         store.update_cache("payment", put, drop, began)
+        if not mark:
+            store.update_cache("payment_from", [], [], since.isoformat())
 
         known = store.cached("patient")
         wanted = {row["patientId"] for kind in ("invoice", "payment")
@@ -135,6 +143,7 @@ def open_items(store: Storage) -> tuple[list[dict[str, Any]], list[dict[str, Any
     claimed = {f"{t}:{i}" for t, i in store.claimed_payments()}
     payments = [
         {"key": key, "patient": _name(names, p["patientId"]), "method": payment_method(p),
+         "patient_id": p["patientId"],
          "named": bool(names.get(p["patientId"], {}).get("name")),
          "day": akahu.nz_day(p["createdAt"]), "cents": cents(p["amount"])}
         for key, p in store.cached("payment").items() if key not in claimed]
@@ -174,14 +183,71 @@ def southern_cross_sums(deposits: list[dict[str, Any]], payments: list[dict[str,
     return suggestions
 
 
+CARD_METHODS = {
+    "Smartpay": {"shift4", "credit card"},
+    "Paymark": {"paymark eftpos", "paymark credit card", "eftpos"},
+}
+
+
+def card_day(d: dict[str, Any]) -> tuple[str, str] | None:
+    """A Smartpay reference dates the takings even when settlement is delayed."""
+    if (d["particulars"] or "").strip().casefold() == "paymark":
+        return "Paymark", d["date"]
+    if (d["code"] or "").strip().casefold() not in {"shift4", "smartpaysett"}:
+        return None
+    banked = date.fromisoformat(d["date"])
+    ref = d["reference"] or ""
+    match = re.search(r"(?:^|\s)(\d{1,2})/(\d{1,2})\s*$", ref)
+    if match:
+        day, month = map(int, match.groups())
+        year = banked.year - int(month > banked.month)
+        try:
+            trading = date(year, month, day)
+        except ValueError:
+            return "Smartpay", ""
+        if not timedelta(0) <= banked - trading <= NEAR:
+            return "Smartpay", ""
+    elif "/" in ref:
+        return "Smartpay", ""
+    else:
+        trading = banked - timedelta(days=1)
+    return "Smartpay", trading.isoformat()
+
+
 def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
                     payments: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     """Offer one-click confirmation only after a successful, current fetch."""
     last = store.last_fetch()
-    if (not last or last[1] or _stale(store.bank_refreshed())
-            or _stale(store.cache_mark("payment"))):
-        return {}
-    return southern_cross_sums(deposits, payments)
+    fresh = bool(last and not last[1] and not _stale(store.bank_refreshed())
+                 and not _stale(store.cache_mark("payment")))
+    sums = southern_cross_sums(deposits, payments) if fresh else {}
+    coverage = store.cache_mark("payment_from")
+    counts = Counter(card_day(d) for d in deposits)
+    for d in deposits:
+        card = card_day(d)
+        if not card:
+            continue
+        channel, day = card
+        d["channel"], d["card_day"] = card
+        methods = CARD_METHODS[channel]
+        rows = [p for p in payments if p["day"] == day and p["method"].casefold() in methods
+                and p["cents"] != 0]
+        d["card_rows"] = rows
+        d["expected"] = sum(p["cents"] for p in rows)
+        d["difference"] = d["amount_cents"] - d["expected"]
+        if not day:
+            d["warning"] = "Check the trading date in the reference."
+        elif not fresh or not coverage or day < coverage:
+            d["warning"] = "Payment history incomplete or out of date. Use Fetch now."
+        elif counts[card] > 1:
+            d["warning"] = "Several deposits cover this trading day. Check the terminal report."
+        elif not rows:
+            d["warning"] = "No unclaimed payments for this trading day."
+        elif not all(p["named"] and p["cents"] > 0 for p in rows):
+            d["warning"] = "Check the patient names and amounts in Principle."
+        elif not d["difference"]:
+            sums[d["akahu_id"]] = rows
+    return sums
 
 
 @router.get("", response_class=HTMLResponse)
@@ -191,6 +257,13 @@ def page(request: Request, staff: CurrentStaff, configured: Configured, store: S
     refreshed, read = store.bank_refreshed(), store.cache_mark("payment")
     deposits = store.deposits(tab)
     sums = suggestions_for(store, deposits, open_items(store)[0]) if tab == "open" else {}
+    if tab == "matched":
+        payments = store.cached("payment")
+        for deposit in deposits:
+            for match in deposit["matches"]:
+                key = f"{match['principle_transaction_id']}:{match['invoice_id']}"
+                if key in payments:
+                    match["recorded"] = akahu.nz_day(payments[key]["createdAt"])
     return render(request, "reconcile.html", staff, configured, store, tab=tab,
                   deposits=deposits, sums=sums, names=store.cached("patient"),
                   refreshed=local_time(refreshed), bank_stale=_stale(refreshed),
@@ -210,25 +283,55 @@ async def fetch_now(staff: CurrentStaff, configured: Configured) -> dict[str, li
 
 @router.get("/{akahu_id}", response_class=HTMLResponse)
 def find_and_match(request: Request, akahu_id: str, staff: CurrentStaff,
-                   configured: Configured, store: Store, q: str = "") -> HTMLResponse:
+                   configured: Configured, store: Store, q: str = "", recorded: str = "",
+                   amount: str = "", same: bool = False) -> HTMLResponse:
     """Xero's Find & Match: payments already in Principle first, then unpaid invoices."""
     deposit = store.deposit(akahu_id)
     if deposit is None:
         raise HTTPException(404)
     payments, invoices = open_items(store)
     banked = date.fromisoformat(deposit["date"])
+    card = card_day(deposit)
+    selected: set[str] = set()
+    if card:
+        invoices = []
+        payments = [p for p in payments if p["cents"] > 0 and
+                    p["method"].casefold() in CARD_METHODS[card[0]]]
+        if not (q.strip() or recorded or amount or same):
+            deposits = store.deposits("open")
+            suggestions_for(store, deposits, payments)
+            slip = next((d for d in deposits if d["akahu_id"] == akahu_id), None)
+            if slip and not slip.get("warning"):
+                selected = {p["key"] for p in slip["card_rows"]}
+    if same:
+        recorded = deposit["date"]
+        amount = f"{deposit['amount_cents'] / 100:.2f}"
+    dates: dict[str, set[str]] = {}
+    for payment in payments:
+        if payment["cents"] == deposit["amount_cents"]:
+            dates.setdefault(payment["patient_id"], set()).add(payment["day"])
     search = q.strip().lower()
     if search:
         def found(row: dict[str, Any]) -> bool:
             text = " ".join(str(v) for v in row.values()) + f" {row['cents'] / 100:.2f}"
             return search in text.lower()
         payments, invoices = [p for p in payments if found(p)], [i for i in invoices if found(i)]
-    else:
+    if recorded:
+        payments = [p for p in payments if p["day"] == recorded]
+    if amount:
+        if not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,2})?", amount):
+            raise HTTPException(422, "Enter a payment amount in dollars and cents.")
+        requested = cents(float(amount))
+        payments = [p for p in payments if p["cents"] == requested]
+    if not (search or recorded or amount or card):
         payments = [p for p in payments
                     if abs(date.fromisoformat(p["day"]) - banked) <= NEAR]
-    payments.sort(key=lambda p: (p["cents"] != deposit["amount_cents"],
+    payments.sort(key=lambda p: (p["key"] not in selected, p["cents"] != deposit["amount_cents"],
                                  abs(date.fromisoformat(p["day"]) - banked), p["patient"]))
+    repeated = any(p["cents"] == deposit["amount_cents"] and len(dates[p["patient_id"]]) > 1
+                   for p in payments)
     return render(request, "reconcile_match.html", staff, configured, store, deposit=deposit,
+                  repeated=repeated, recorded=recorded, amount=amount, card=card, selected=selected,
                   payments=payments, invoices=invoices, q=q)
 
 
@@ -257,6 +360,11 @@ def match(akahu_id: str, body: Match, staff: CurrentStaff, configured: Configure
           store: Store) -> dict[str, str]:
     """Record what a deposit was for, checked against the cache rather than the browser."""
     payments, invoices = open_items(store)
+    deposit = store.deposit(akahu_id)
+    card = card_day(deposit) if deposit else None
+    if card:
+        invoices = []
+        payments = [p for p in payments if p["method"].casefold() in CARD_METHODS[card[0]]]
     if body.sum_match:
         batch = suggestions_for(store, store.deposits("open"), payments).get(akahu_id)
         if not batch or body.items != [
@@ -265,12 +373,13 @@ def match(akahu_id: str, body: Match, staff: CurrentStaff, configured: Configure
     open_payments = {p["key"]: p for p in payments}
     owed = {i["key"]: i for i in invoices}
     rows = []
+    cached_payments = store.cached("payment")
     for item in body.items:
         if item.payment is not None and item.invoice is None:
             payment = open_payments.get(item.payment)
             if payment is None or payment["cents"] != item.cents:
                 raise HTTPException(409, "That payment is no longer open.")
-            cached = store.cached("payment")[item.payment]
+            cached = cached_payments[item.payment]
             rows.append(MatchRow(patient_id=cached["patientId"], invoice_id=cached["invoiceId"],
                                  amount_cents=item.cents,
                                  principle_transaction_id=cached["id"]))
@@ -283,10 +392,12 @@ def match(akahu_id: str, body: Match, staff: CurrentStaff, configured: Configure
         else:
             raise HTTPException(422, "Tick a payment or an invoice.")
     try:
-        store.match_deposit(akahu_id, rows, staff.email)
+        store.match_deposit(akahu_id, rows, staff.email,
+                            method="sum" if body.sum_match else "manual")
     except MatchRefusedError as error:
         raise HTTPException(409, str(error)) from None
     audit(configured, "deposit_matched", akahu_id=akahu_id, staff=staff.email,
+          method="sum" if body.sum_match else "manual",
           matches=[asdict(row) for row in rows])
     return {"url": "/reconcile"}
 

@@ -53,6 +53,13 @@ none. A document path built from the wrong pair returns 404, not an error about 
 | `recall`, `secondaryRecall` | Recall period and next-due settings. |
 | `preferredDentist`, `preferredFeeSchedule` | References, each with a display name. |
 
+### Patient tags
+
+Each entry in the patient document's tags array has a display name and a document reference
+(`name`, `ref`). The final path segment is the ID used by the REST API. Compare IDs before
+saving a replacement list. The production read on 2026-12-13 matched all 81 observed references
+and names to the paginated patient tag catalogue. See [profile reminders](patient-writes.md).
+
 ## Finding patients changed since a time
 
 **What:** a `runQuery` on `patients` filtered by `updatedAt >=` a timestamp returns every

@@ -232,6 +232,46 @@ def test_a_deposit_is_matched_to_a_payment_already_in_principle(web: TestClient)
     assert "Lily Fake" not in web.get("/reconcile/trans_fake_card").text
 
 
+def test_repeated_deposits_warn_on_the_date_and_show_which_week_was_matched(
+    web: TestClient, practice: Settings,
+) -> None:
+    url = "/reconcile/trans_fake_transfer"
+    store = Storage(practice.database_path)
+    payment = store.cached("payment")["pay-lily:lily-1"]
+    day = akahu.nz_day(payment["createdAt"])
+    earlier = datetime.fromisoformat(payment["createdAt"]) - timedelta(days=7)
+    prior = dict(payment, id="prior", createdAt=earlier.isoformat())
+    assert "Check the recorded date" not in web.get(url).text
+    store.update_cache("payment", [("prior:lily-1", prior["patientId"], prior)], [], None)
+    store.close()
+    assert "Check the recorded date" in web.get(url + "?q=Lily").text
+    exact = web.get(url, params={"q": "Lily", "recorded": day, "amount": "185"}).text
+    assert 'data-payment="pay-lily:lily-1"' in exact
+    assert 'data-payment="prior:lily-1"' not in exact
+    assert "Check the recorded date" in exact
+    different = web.get(url, params={"recorded": day, "amount": "185.01"}).text
+    assert 'data-payment="pay-lily:lily-1"' not in different
+    assert web.post(url + "/match", json={"items": [
+        {"payment": "pay-lily:lily-1", "cents": 18500}]}).status_code == 200
+    page = web.get("/reconcile?tab=matched").text
+    assert ">Manual<" in page
+    assert f"Recorded {day}" in page
+    assert f"Recorded {akahu.nz_day(prior['createdAt'])}" not in page
+
+
+def test_legacy_match_keeps_its_payment_without_guessing_the_method(
+    web: TestClient, practice: Settings,
+) -> None:
+    assert web.post("/reconcile/trans_fake_transfer/match", json={"items": [
+        {"payment": "pay-lily:lily-1", "cents": 18500}]}).status_code == 200
+    store = Storage(practice.database_path)
+    store.db.execute("ALTER TABLE bank_deposits DROP COLUMN method")
+    store.close()
+    page = web.get("/reconcile?tab=matched").text
+    assert "Lily Fake" in page and "Recorded " in page
+    assert ">Manual<" not in page and ">Sum<" not in page
+
+
 # Each adds up to its deposit, so only the check named is left to refuse it.
 @pytest.mark.parametrize(("deposit", "items"), [
     ("trans_fake_cheque", [{"payment": "pay-lily:lily-1", "cents": 1}]),  # not its amount
@@ -296,22 +336,28 @@ def test_southern_cross_needs_the_whole_previous_day(web: TestClient, practice: 
     add("c", 25)
     add("wrong-day", 20, today.isoformat())
     add("wrong-method", 20, method="Cash")
-    assert "data-sum=" not in web.get("/reconcile").text
+    assert 'data-sum="sx"' not in web.get("/reconcile").text
     add("d", 20)
-    assert "data-sum=" not in web.get("/reconcile").text
+    assert 'data-sum="sx"' not in web.get("/reconcile").text
     store.update_cache("patient", [("fake", "fake", {"name": "Example Fake"})], [], None)
     page = web.get("/reconcile").text
-    assert "4 payments" in page and "data-sum=" in page
+    assert "4 payments" in page and 'data-sum="sx"' in page
     assert "wrong-day" not in page and "wrong-method" not in page
     body = {"sum_match": True, "items": [
         {"payment": f"{key}:{key}", "cents": amount}
         for key, amount in zip("abcd", [4000, 4000, 2500, 2000], strict=True)]}
     add("extra", 1)
-    assert "data-sum=" not in web.get("/reconcile").text
+    assert 'data-sum="sx"' not in web.get("/reconcile").text
     assert web.post("/reconcile/sx/match", json=body).status_code == 409
     store.update_cache("payment", [], ["extra:extra"], stamp)
     assert web.post("/reconcile/sx/match", json=body).status_code == 200
     assert store.claimed_payments() == {(k, k) for k in "abcd"}
+    page = web.get("/reconcile?tab=matched").text
+    assert ">Sum<" in page
+    assert page.count(f"Recorded {prior}") == 4
     assert web.post("/reconcile/sx/reopen", json={"status": "matched"}).status_code == 200
-    assert "data-sum=" in web.get("/reconcile").text
+    assert 'data-sum="sx"' in web.get("/reconcile").text
+    assert web.post("/reconcile/sx/match", json={"items": body["items"]}).status_code == 200
+    page = web.get("/reconcile?tab=matched").text
+    assert ">Manual<" in page and ">Sum<" not in page
     store.close()
