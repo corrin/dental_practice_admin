@@ -410,7 +410,7 @@ class Storage:
             " WHERE principle_transaction_id IS NOT NULL")}
 
     def match_deposit(self, akahu_id: str, matches: list[MatchRow], staff: str, *,
-                      method: Literal["manual", "sum"] = "manual") -> None:
+                      method: Literal["manual", "sum", "suggested"] = "manual") -> None:
         """Mark an open deposit matched to rows that add up to it exactly.
 
         Checked inside the write, so two people matching at once cannot both succeed. The

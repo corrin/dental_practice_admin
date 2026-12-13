@@ -25,20 +25,26 @@
 </form>
 
 <h2 class="h5">Payments already in Principle</h2>
+{% if review %}<p class="alert alert-info">{{ review }}</p>{% endif %}
 {% if repeated %}
 <p class="alert alert-warning">Check the recorded date and bank reference. The same patient has
 payments for this amount on different dates. Another week's payment would also balance.</p>
 {% endif %}
 <p class="quiet">{% if card %}{{ card[0] }} payments only. Trading day {{ card[1] or 'unknown' }}.
 Check the terminal report before changing the selection. Searching clears the ticks.
-{% elif q or recorded or amount %}Matching your search.{% else %}Recorded within a week of the deposit, same amount first.{% endif %}</p>
+{% elif q or recorded or amount %}Matching your search.{% else %}Suggested payments first, then payments within a week of the deposit.
+{% if review_patient %}Also showing this patient's direct deposits for the same amount on other dates.{% endif %}{% endif %}</p>
 {% if not payments %}<p class="quiet" data-automation-id="no-payments">None.</p>{% else %}
 <table data-automation-id="payment-list">
   <tr><th></th><th>Patient</th><th>Method</th><th>Recorded</th><th>Amount</th></tr>
   {% for p in payments %}
   <tr>
     <td><input type="checkbox" class="form-check-input" data-payment="{{ p.key }}" data-cents="{{ p.cents }}" aria-label="Match {{ p.patient }}" {% if p.key in selected %}checked{% endif %}></td>
-    <td>{{ p.patient }}</td><td>{{ p.method }}</td><td class="mono">{{ p.day }}</td>
+    <td>{{ p.patient }}
+      {% if p.key in preferred %}<strong>Suggested</strong>
+      {% elif p.repeat %}
+      <strong>Different date</strong>{% endif %}
+    </td><td>{{ p.method }}</td><td class="mono">{{ p.day }}</td>
     <td class="mono">${{ '{:,.2f}'.format(p.cents / 100) }}</td>
   </tr>
   {% endfor %}
