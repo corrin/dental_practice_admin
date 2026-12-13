@@ -409,18 +409,22 @@ class Storage:
             "SELECT principle_transaction_id, invoice_id FROM bank_matches"
             " WHERE principle_transaction_id IS NOT NULL")}
 
-    def match_deposit(self, akahu_id: str, matches: list[MatchRow], staff: str, *,
-                      method: Literal["manual", "sum", "suggested"] = "manual") -> None:
+    def match_deposit(
+        self, akahu_id: str, matches: list[MatchRow], staff: str, *,
+        method: Literal["manual", "sum", "suggested", "automatic"] = "manual",
+    ) -> None:
         """Mark an open deposit matched to rows that add up to it exactly.
 
         Checked inside the write, so two people matching at once cannot both succeed. The
         unique index refuses a payment that already covers a deposit.
         """
         with self._write() as db:
-            deposit = db.execute("SELECT amount_cents, status FROM bank_deposits"
+            deposit = db.execute("SELECT amount_cents, status, method FROM bank_deposits"
                                  " WHERE akahu_id = ?", (akahu_id,)).fetchone()
             if deposit is None or deposit["status"] != "open":
                 raise MatchRefusedError("the deposit is no longer open")
+            if method == "automatic" and deposit["method"] is not None:
+                raise MatchRefusedError("staff reopened this deposit")
             if not matches or any(m.amount_cents <= 0 for m in matches):
                 raise MatchRefusedError("every matched amount must be positive")
             if sum(m.amount_cents for m in matches) != deposit["amount_cents"]:
@@ -453,7 +457,7 @@ class Storage:
         with self._write() as db:
             changed = db.execute(
                 "UPDATE bank_deposits SET status = 'open', note = NULL, decided_by = NULL,"
-                " decided_at = NULL, method = NULL WHERE akahu_id = ? AND status = ?",
+                " decided_at = NULL, method = 'reopened' WHERE akahu_id = ? AND status = ?",
                 (akahu_id, status)).rowcount
             if changed != 1:
                 raise MatchRefusedError(f"the deposit is no longer {status}")

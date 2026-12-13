@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from dental_practice_admin import akahu
+from dental_practice_admin import akahu, reconcile
 from dental_practice_admin.app import create_app
 from dental_practice_admin.storage import MatchRow, Storage
 from tests.settings import fake_settings
@@ -35,6 +35,23 @@ def db(tmp_path: Path) -> Iterator[Storage]:
 def review(tmp_path: Path) -> str:
     with TestClient(create_app(fake_settings(tmp_path, workspace_slug="test-room"))) as web:
         return web.get("/reconcile").text
+
+
+def test_bank_and_principle_views_keep_both_sides_visible(db: Storage, tmp_path: Path) -> None:
+    db.record_deposits([akahu.Deposit(k, "2026-12-03", 3000, k, "", "", "")
+                        for k in ("waiting", "linked", "ignored")], STAMP)
+    receipt(db, "paid", "Direct Deposit", "2026-12-03", 3000)
+    receipt(db, "unlinked", "Cash", "2026-12-05", 1000, "two")
+    db.match_deposit("linked", [MatchRow("one", "bill-paid", 3000, "paid")], "staff")
+    db.exclude_deposit("ignored", "not patient", "staff")
+    with TestClient(create_app(fake_settings(tmp_path))) as web:
+        assert "Reconcile (1)" in web.get("/reconcile").text
+        bank = web.get("/reconcile?tab=bank").text
+        assert bank.count('data-automation-id="deposit-row"') == 3
+        account = web.get("/reconcile?tab=transactions").text
+        assert "Casey Fake" in account and "Sam Fake" in account
+        assert "Direct Deposit" in account and "Cash" in account
+        assert "No bank link" in account and "2026-12-03" in account
 
 
 def test_each_batch_payment_links_to_its_own_invoice(db: Storage, tmp_path: Path) -> None:
@@ -118,6 +135,21 @@ def test_full_name_in_bank_order(db: Storage, tmp_path: Path, part: str,
     db.record_deposits([akahu.Deposit("conflict", "2026-12-03", 3000, "Automatic Payment",
                                       part, code, "Sam")], STAMP)
     assert 'data-sum="conflict"' not in review(tmp_path)
+
+
+def test_automatic_links_only_unique_existing_transfers(db: Storage, tmp_path: Path) -> None:
+    settings = fake_settings(tmp_path)
+    db.record_deposits([akahu.Deposit("bank", "2026-12-03", 3000, "Direct Credit",
+                                      "casey fake", "", "")], STAMP)
+    receipt(db, "right", "Direct Deposit", "2026-12-03", 3000)
+    receipt(db, "other", "Direct Deposit", "2026-12-03", 3000, "two")
+    reconcile.auto_reconcile(settings, db, {"bank"})
+    assert not db.deposits("matched")
+    db.update_cache("payment", [], ["other:bill-other"], STAMP)
+    reconcile.auto_reconcile(settings, db, set())
+    assert not db.deposits("matched")
+    reconcile.auto_reconcile(settings, db, {"bank"})
+    assert db.deposits("matched")[0]["matches"][0]["principle_transaction_id"] == "right"
 
 
 def test_partner_reference_overrides_payer_name(db: Storage, tmp_path: Path) -> None:

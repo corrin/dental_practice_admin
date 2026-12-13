@@ -8,6 +8,8 @@
 {% block title %}Bank reconciliation{% endblock %}
 {% block body %}
 <h1>Bank reconciliation</h1>
+<p class="quiet">Fetch now moves exact card settlements and unique full-name transfers already in Principle to Reconciled.
+Use Unreconcile there to keep a deposit open for review. Matching here never records a payment in Principle.</p>
 <p>
   <span class="tag {% if bank_stale %}failed{% endif %}" data-automation-id="bank-as-of">Bank data as of {{ refreshed }}</span>
   <span class="tag {% if principle_stale %}failed{% endif %}" data-automation-id="principle-as-of">Principle read at {{ principle_read }}</span>
@@ -22,24 +24,49 @@
 {% endif %}
 <p class="text-danger" id="status" role="alert"></p>
 <ul class="nav nav-tabs">
-  {% for key, label in [("open", "To reconcile"), ("matched", "Reconciled"), ("excluded", "Excluded")] %}
-  <li class="nav-item"><a class="nav-link {% if tab == key %}active{% endif %}" href="/reconcile?tab={{ key }}">{{ label }}</a></li>
+  {% for key, label in [("open", "Reconcile (" ~ pending ~ ")"), ("bank", "Bank statements"), ("transactions", "Account transactions")] %}
+  <li class="nav-item"><a class="nav-link {% if tab == key or (key == 'bank' and tab in ['matched','excluded']) %}active{% endif %}" href="/reconcile?tab={{ key }}">{{ label }}</a></li>
   {% endfor %}
 </ul>
-{% if not deposits %}
+{% if tab != 'transactions' %}
+<nav class="my-2 d-flex gap-3"><a href="/reconcile?tab=bank">All deposits</a>
+<a href="/reconcile?tab=matched">Reconciled</a><a href="/reconcile?tab=excluded">Excluded</a></nav>
+{% endif %}
+{% if tab in ['transactions','bank'] %}
+<label class="my-2">Filter by name, date, amount or reference
+  <input type="search" class="form-control" id="filter-rows">
+</label>
+{% endif %}
+{% if tab == 'transactions' %}
+<p>Completed payments in Principle, including payments with no bank link. Each invoice allocation has its own row.</p>
+<table>
+<thead><tr><th>Recorded</th><th>Patient</th><th>Method</th><th>Amount</th><th>Bank deposit</th></tr></thead>
+<tbody>
+{% for p in transactions %}
+<tr data-filter-row>
+  <td>{{ p.day }}</td><td>{% call invoice(p.patient_id, p.invoice_id) %}{{ p.patient }}{% endcall %}</td>
+  <td>{{ p.method }}</td><td class="mono">${{ '%.2f'|format(p.cents / 100) }}</td>
+  <td>{% if p.bank %}<a href="/reconcile?tab=bank#deposit-{{ p.bank.akahu_id }}">{{ p.bank.date }} · {{ p.bank.description }}</a>{% else %}No bank link{% endif %}</td>
+</tr>
+{% else %}<tr><td colspan="5">No payments fetched.</td></tr>{% endfor %}
+</tbody></table>
+{% elif not deposits %}
 <p class="quiet mt-3" data-automation-id="no-deposits">Nothing here.</p>
 {% else %}
 <table data-automation-id="deposit-list">
   <tr><th>Date</th><th>Amount</th><th>From the bank</th><th></th></tr>
   {% for d in deposits %}
-  <tr data-automation-id="deposit-row">
+  <tr data-automation-id="deposit-row" id="deposit-{{ d.akahu_id }}" data-filter-row>
     <td class="mono">{{ d.date }}</td>
     <td class="mono">${{ '{:,.2f}'.format(d.amount_cents / 100) }}</td>
     <td>{{ d.description }}
       <div class="quiet">{% for label, value in [("Particulars", d.particulars), ("Code", d.code), ("Ref", d.reference)] if value %}{{ label }}: {{ value }}&nbsp;&nbsp;{% endfor %}</div>
     </td>
     <td>
-      {% if tab == "open" %}
+      {% if tab == "bank" %}
+      <a href="/reconcile?tab={{ d.status }}#deposit-{{ d.akahu_id }}">{{ {"open":"To reconcile","matched":"Reconciled","excluded":"Excluded"}[d.status] }}</a>
+      {% if d.status == "matched" %} · {{ d.matches|length }} allocation(s) · {{ d.method or 'Manual' }}{% elif d.note %} · {{ d.note }}{% endif %}
+      {% elif tab == "open" %}
       {% set batch = sums.get(d.akahu_id) %}
       {% if d.review %}<p class="mb-1">{{ d.review }}</p>{% endif %}
       {% if batch %}
@@ -104,6 +131,12 @@
 {% endif %}
 <script>
 const el = id => document.getElementById(id);
+el('filter-rows')?.addEventListener('input', event => {
+  const term = event.target.value.trim().toLowerCase().replaceAll(',', '');
+  document.querySelectorAll('[data-filter-row]').forEach(row => {
+    row.hidden = !row.textContent.toLowerCase().replaceAll(',', '').includes(term);
+  });
+});
 async function post(url, payload) {
   el('status').textContent = '';
   const response = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
