@@ -62,6 +62,14 @@ REPLY_STREAMS = frozenset({"threads.create", "threads.add_user_message"})
 COMPONENT_TIMEOUT_MS = 30_000
 
 
+def blocked_log_beacon(url: str, error: str) -> bool:
+    """ChatKit sends optional browser logs even on networks that block telemetry DNS."""
+    return (
+        url.partition("?")[0] == "https://browser-intake-datadoghq.com/api/v2/logs"
+        and "net::ERR_NAME_NOT_RESOLVED" in error
+    )
+
+
 class PageProblems:
     """Every console error and failed request a page produced."""
 
@@ -81,7 +89,9 @@ class PageProblems:
         if any(ignore in message.text for ignore in IGNORED_CONSOLE):
             return
         source = (message.location or {}).get("url", "") or ""
-        if any(origin in f"{source} {message.text}" for origin in THIRD_PARTY_ORIGINS):
+        if blocked_log_beacon(source, message.text) or any(
+            origin in f"{source} {message.text}" for origin in THIRD_PARTY_ORIGINS
+        ):
             self.third_party.append(f"{source[:90]} {message.text[:120]}")
             return
         self.problems.append(f"console error: {message.text[:300]} (from {source[:120]})")
@@ -92,7 +102,9 @@ class PageProblems:
     def request_failed(self, request: Request) -> None:
         if any(ignore in request.url for ignore in IGNORED_CONSOLE):
             return
-        if any(origin in request.url for origin in THIRD_PARTY_ORIGINS):
+        if blocked_log_beacon(request.url, request.failure or "") or any(
+            origin in request.url for origin in THIRD_PARTY_ORIGINS
+        ):
             self.third_party.append(f"{request.url[:120]} ({request.failure})")
             return
         # ChatKit stops reading a reply stream at its final event, milliseconds before

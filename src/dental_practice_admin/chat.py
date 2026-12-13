@@ -79,8 +79,11 @@ async def run(services, inputs):
     return {"summary": f"{len(patients)} patients", "detail": {"count": len(patients)},
             "coverage": "complete"}
 ```
-Generated API results can be single pages or limited searches: neither page size nor meta.total
-is a population count. searchPatients cannot establish the whole practice's patient population.
+For listAppointmentsByDateRange, follow each meta.nextOffsetId from the first page.
+A successful page with no nextOffsetId ends the range, even when it is the first page.
+Count the returned appointments and distinct patientId values across that complete walk.
+Page size and meta.total describe one page. A limited search such as searchPatients
+cannot establish the whole practice's patient population.
 Individual records are not inherently partial. Staging is neutral context, not a quality warning.
 
 Prefer the official API, proven Playwright scripts, verified Firestore reads, then AI browsing.
