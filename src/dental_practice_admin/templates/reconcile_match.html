@@ -42,7 +42,7 @@ Check the terminal report before changing the selection. Searching clears the ti
     <td><input type="checkbox" class="form-check-input" data-payment="{{ p.key }}" data-cents="{{ p.cents }}" aria-label="Match {{ p.patient }}" {% if p.key in selected %}checked{% endif %}></td>
     <td>{{ p.patient }}
       {% if p.key in preferred %}<strong>Suggested</strong>
-      {% elif p.patient_id == review_patient and p.day != deposit.date and p.cents == deposit.amount_cents %}
+      {% elif p.repeat %}
       <strong>Different date</strong>{% endif %}
     </td><td>{{ p.method }}</td><td class="mono">{{ p.day }}</td>
     <td class="mono">${{ '{:,.2f}'.format(p.cents / 100) }}</td>

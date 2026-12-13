@@ -328,6 +328,15 @@ def transfer_review(store: Storage, deposits: list[dict[str, Any]], payments: li
                 d["review"] = "Bank details point to different patients. Check the reference."
             continue
         patient = next(iter(people))
+        ordinal = re.fullmatch(r"(\d+)(?:st|nd|rd|th)", fields[1])
+        remaining = re.fullmatch(r"\$?(\d+(?:\.\d{1,2})?)\s+remain(?:ing)?", fields[2])
+        if not known:
+            name = names[patient]["name"].casefold()
+            if name != joined and (
+                    (fields[2] and fields[2] != name and not remaining)
+                    or (fields[1] and fields[1] != name and not ordinal)):
+                d["review"] = "Check the reference and code before using the payer's name."
+                continue
         d["review_patient"] = patient
         rows = [p for p in direct if p["patient_id"] == patient and p["day"] == d["date"]
                 and p["cents"] == d["amount_cents"]]
@@ -344,14 +353,6 @@ def transfer_review(store: Storage, deposits: list[dict[str, Any]], payments: li
         row = rows[0]
         reason = "Previous bank details" if known else "Full name"
         d["review"] = f"{reason}, date and amount agree."
-        ordinal = re.fullmatch(r"(\d+)(?:st|nd|rd|th)", fields[1])
-        remaining = re.fullmatch(r"\$?(\d+(?:\.\d{1,2})?)\s+remain(?:ing)?", fields[2])
-        name = names[patient]["name"].casefold()
-        if not known and name != joined and (
-                (fields[2] and fields[2] != name and not remaining)
-                or (fields[1] and fields[1] != name and not ordinal)):
-            d["review"] = "Check the reference and code before using the payer's name."
-            continue
         if ordinal:
             count = sum(payment_method(p).casefold() == "direct deposit" and
                         akahu.nz_day(p["createdAt"]) <= row["day"]
@@ -508,10 +509,13 @@ def find_and_match(request: Request, akahu_id: str, staff: CurrentStaff,
             raise HTTPException(422, "Enter a payment amount in dollars and cents.")
         requested = cents(float(amount))
         payments = [p for p in payments if p["cents"] == requested]
+    for p in payments:
+        p["repeat"] = (p["patient_id"] == patient and p["cents"] == deposit["amount_cents"]
+                       and p["method"].casefold() == "direct deposit"
+                       and p["day"] != deposit["date"])
     if not (search or recorded or amount or card):
         payments = [p for p in payments if abs(date.fromisoformat(p["day"]) - banked) <= NEAR
-                    or (patient == p["patient_id"] and p["cents"] == deposit["amount_cents"]
-                        and p["method"].casefold() == "direct deposit")]
+                    or p["repeat"]]
     invoices.sort(key=lambda i: i["patient_id"] != patient)
     payments.sort(key=lambda p: (p["key"] not in selected, p["key"] not in preferred,
                                  p["cents"] != deposit["amount_cents"],
@@ -562,8 +566,7 @@ def match(akahu_id: str, body: Match, staff: CurrentStaff, configured: Configure
         if not batch or body.items != [
                 Ticked(payment=p["key"], cents=p["cents"]) for p in batch]:
             raise HTTPException(409, "The suggested match changed. Reload and review it.")
-        slip = next(d for d in deposits if d["akahu_id"] == akahu_id)
-        method = "suggested" if slip.get("label") == "Direct Deposit" else "sum"
+        method = "suggested" if batch[0]["method"].casefold() == "direct deposit" else "sum"
     open_payments = {p["key"]: p for p in payments}
     owed = {i["key"]: i for i in invoices}
     rows = []

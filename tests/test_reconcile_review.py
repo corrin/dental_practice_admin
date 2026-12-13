@@ -113,6 +113,11 @@ def test_check_instalment_and_remaining_balance(db: Storage, tmp_path: Path) -> 
                    {"allocations": [{"allocatedAmount": 550}]}]}
     db.update_cache("invoice", [("bill-right", "one", invoice)], [], STAMP)
     assert "Invoice balance $167 agrees" in review(tmp_path)
+    with TestClient(create_app(fake_settings(tmp_path))) as web:
+        result = web.post("/reconcile/third/match", json={"sum_match": True, "items": [
+            {"payment": "right:bill-right", "cents": 3000}]})
+        assert result.status_code == 200
+        assert db.deposits("matched")[0]["method"] == "suggested"
 
 
 def test_two_deposits_competing_for_one_receipt_require_review(db: Storage, tmp_path: Path) -> None:
