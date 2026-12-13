@@ -1,6 +1,6 @@
 """Local bank reconciliation (docs/bank-reconciliation.md).
 
-Showing the page reads only this app's database. Fetch now reads Akahu and Principle into it.
+Showing the page reads only this app's database. Check again reads Akahu and Principle into it.
 Principle is never written: a match records which payments or invoices a deposit was for, and
 staff still key payments into Principle as they do today.
 """
@@ -368,10 +368,9 @@ def transfer_review(store: Storage, deposits: list[dict[str, Any]], payments: li
             continue
         if not rows:
             if patient in names:
-                source = "Previously matched to" if known else "Bank name matches"
-                d["review"] = (f"{source} {names[patient]['name']}. "
-                               f"No matching Direct Deposit recorded on {d['date']} "
-                               "in the fetched payments.")
+                d["enter"] = names[patient]["name"]
+                d["review"] = (f"Same bank details as {d['enter']}'s earlier payments."
+                               if known else f"The bank name matches {d['enter']}.")
             continue
         if len(rows) > 1:
             d["review"] = "Multiple matching payments. Check the invoice."
@@ -416,7 +415,7 @@ def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
     fresh = bool(last and not last[1] and not _stale(store.bank_refreshed())
                  and not _stale(store.cache_mark("payment")))
     for d in deposits:
-        for key in ("review", "label", "review_patient", "warning", "copay"):
+        for key in ("review", "label", "review_patient", "warning", "copay", "enter"):
             d.pop(key, None)
     sums = southern_cross_sums(deposits, payments) if fresh else {}
     # Matched insurer payments and prior instalments still explain open balances.
@@ -460,37 +459,58 @@ def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
     return sums
 
 
-def auto_reconcile(settings: Settings, store: Storage, received: set[str]) -> None:
-    """Link whole card days and unique named transfers already recorded in Principle."""
-    deposits = store.deposits("open")
+def holds(store: Storage, deposits: list[dict[str, Any]],
+          sums: dict[str, list[dict[str, Any]]]) -> dict[str, str]:
+    """Why an exact match still needs a person, by deposit; the rest reconcile themselves."""
     payments = store.cached("payment")
-    sums = suggestions_for(store, deposits, open_items(store)[0])
     decided = {card_day(d) for status in ("matched", "excluded") for d in store.deposits(status)}
     claimed = store.claimed_payments()
     bank_counts = Counter((d["date"], d["amount_cents"]) for d in deposits)
     direct_counts = Counter((akahu.nz_day(p["createdAt"]), cents(p["amount"]))
                             for p in payments.values()
                             if payment_method(p).casefold() == "direct deposit")
+    reasons = {}
+    for d in deposits:
+        if d["akahu_id"] not in sums:
+            continue
+        card = card_day(d)
+        pair = (d["date"], d["amount_cents"])
+        if d["method"] is not None:
+            reasons[d["akahu_id"]] = "Someone unreconciled this deposit."
+        elif card and card in decided:
+            reasons[d["akahu_id"]] = ("Another deposit for this trading day is already"
+                                      " reconciled. Check the terminal report.")
+        # A balanced remainder can conceal a split day or an unresolved zero payment.
+        elif card and any(
+            payment_method(p).casefold() in CARD_METHODS[card[0]]
+            and akahu.nz_day(p["createdAt"]) == card[1]
+            and (p.get("deleted") or cents(p["amount"]) <= 0
+                 or (p["id"], p["invoiceId"]) in claimed) for p in payments.values()
+        ):
+            reasons[d["akahu_id"]] = ("Principle has a $0.00, deleted or already matched card"
+                                      " payment that day. Check the terminal report.")
+        elif card or d.get("label") != "Direct Deposit":
+            continue
+        elif not d.get("full_identity"):
+            reasons[d["akahu_id"]] = "Only the first name and surname initial match."
+        elif bank_counts[pair] != 1:
+            reasons[d["akahu_id"]] = "Another deposit has the same date and amount."
+        elif direct_counts[pair] != 1:
+            reasons[d["akahu_id"]] = ("Another Direct Deposit in Principle has the same date"
+                                      " and amount.")
+    return reasons
+
+
+def auto_reconcile(settings: Settings, store: Storage, received: set[str]) -> None:
+    """Link every exact match already recorded in Principle that nothing holds back."""
+    deposits = store.deposits("open")
+    payments = store.cached("payment")
+    sums = suggestions_for(store, deposits, open_items(store)[0])
+    held = holds(store, deposits, sums)
     for d in deposits:
         key = d["akahu_id"]
-        card = card_day(d)
-        if key not in received or key not in sums or d["method"] is not None:
+        if key not in received or key not in sums or key in held:
             continue
-        if card:
-            channel, day = card
-            # A balanced remainder can conceal a split day or an unresolved zero payment.
-            if card in decided or any(
-                payment_method(p).casefold() in CARD_METHODS[channel]
-                and akahu.nz_day(p["createdAt"]) == day
-                and (p.get("deleted") or cents(p["amount"]) <= 0
-                     or (p["id"], p["invoiceId"]) in claimed) for p in payments.values()
-            ):
-                continue
-        else:
-            pair = (d["date"], d["amount_cents"])
-            if (not d.get("full_identity") or d.get("label") != "Direct Deposit"
-                    or bank_counts[pair] != 1 or direct_counts[pair] != 1):
-                continue
         rows = [MatchRow(p["patient_id"], p["invoice_id"], p["cents"], payments[p["key"]]["id"])
                 for p in sums[key]]
         try:
@@ -501,42 +521,83 @@ def auto_reconcile(settings: Settings, store: Storage, received: set[str]) -> No
               method="automatic", matches=[asdict(row) for row in rows])
 
 
+def short_day(day: str) -> str:
+    """Day and month, such as 10 Dec."""
+    parsed = date.fromisoformat(day)
+    return f"{parsed.day} {parsed:%b}"
+
+
+def dollars(amount: int) -> str:
+    """Cents as $1,234.56."""
+    return f"${amount / 100:,.2f}"
+
+
+def todo(d: dict[str, Any], sums: dict[str, list[dict[str, Any]]],
+         held: dict[str, str]) -> dict[str, Any]:
+    """What one open deposit needs from a person: one instruction and its one button."""
+    batch = sums.get(d["akahu_id"])
+    if batch:
+        if d.get("label") == "Direct Deposit":
+            what = f"{batch[0]['patient']}'s Direct Deposit on {short_day(batch[0]['day'])}"
+        else:
+            kind = d.get("channel") or d.get("label") or "Southern Cross"
+            what = (f"{len(batch)} {kind} payment{'s' if len(batch) != 1 else ''}"
+                    f" on {short_day(batch[0]['day'])}")
+        return {"say": f"Matches {what} exactly.", "detail": held.get(d["akahu_id"]),
+                "primary": "ok", "batch": batch}
+    if d.get("channel"):
+        channel, day = d["channel"], d["card_day"]
+        if d.get("warning"):
+            return {"say": d["warning"], "primary": "done"}
+        gap = d["difference"]
+        if gap > 0:
+            hint = d.get("copay")
+            return {"say": f"{dollars(gap)} of {short_day(day)} {channel} takings isn't in"
+                           " Principle.",
+                    "detail": "Find it on the terminal report, enter it in Principle,"
+                              " then press Done.",
+                    "copay": hint, "primary": "done"}
+        return {"say": f"Principle has {dollars(-gap)} more {channel} than the bank for"
+                       f" {short_day(day)}.",
+                "detail": "Look for a payment entered twice, or one that was really cash."
+                          " Fix it in Principle, then press Done.",
+                "primary": "done"}
+    if d.get("enter"):
+        return {"say": f"Enter a {dollars(d['amount_cents'])} Direct Deposit for {d['enter']},"
+                       f" dated {short_day(d['date'])}, in Principle.",
+                "detail": d["review"] + " Then press Done.", "primary": "done"}
+    return {"say": "Find out what this paid for.",
+            "detail": d.get("review") or "No patient has this name or bank details.",
+            "primary": "find"}
+
+
 @router.get("", response_class=HTMLResponse)
 def page(request: Request, staff: CurrentStaff, configured: Configured, store: Store,
-         tab: Literal["open", "matched", "excluded", "bank", "transactions"] = "open"
-         ) -> HTMLResponse:
-    """Separate outstanding work, bank history and recorded Principle payments."""
+         tab: Literal["open", "reconciled"] = "open") -> HTMLResponse:
+    """The deposits that still need a person, or the ones already dealt with."""
     refreshed, read = store.bank_refreshed(), store.cache_mark("payment")
     pending = store.deposits("open")
-    transactions: list[dict[str, Any]] = []
-    if tab == "bank":
-        deposits = pending + store.deposits("matched") + store.deposits("excluded")
-        deposits.sort(key=lambda d: d["date"], reverse=True)
-    elif tab == "transactions":
-        deposits = []
-        linked = {f"{m['principle_transaction_id']}:{m['invoice_id']}": d
-                  for d in store.deposits("matched") for m in d["matches"]
-                  if m["principle_transaction_id"]}
-        transactions, _ = open_items(store, include_claimed=True)
-        for p in transactions:
-            p["bank"] = linked.get(p["key"])
-        transactions.sort(key=lambda p: p["day"], reverse=True)
+    if tab == "open":
+        deposits = sorted(pending, key=lambda d: (d["date"], d["akahu_id"]))
+        sums = suggestions_for(store, deposits, open_items(store)[0])
+        held = holds(store, deposits, sums)
+        for d in deposits:
+            d["todo"] = todo(d, sums, held)
     else:
-        deposits = pending if tab == "open" else store.deposits(tab)
-    sums = suggestions_for(store, deposits, open_items(store)[0]) if tab == "open" else {}
-    if tab == "matched":
+        deposits = store.deposits("matched") + store.deposits("excluded")
+        deposits.sort(key=lambda d: (d["date"], d["akahu_id"]), reverse=True)
         payments = store.cached("payment")
         for deposit in deposits:
             for match in deposit["matches"]:
                 key = f"{match['principle_transaction_id']}:{match['invoice_id']}"
                 if key in payments:
-                    match["recorded"] = akahu.nz_day(payments[key]["createdAt"])
+                    match["recorded"] = short_day(akahu.nz_day(payments[key]["createdAt"]))
     slug = configured.workspace_slug
     patients_url = (f"{PRINCIPLE_WEB_URLS[configured.environment]}/{slug}/patients"
                     if re.fullmatch(r"[a-z0-9-]+", slug) else None)
     return render(request, "reconcile.html", staff, configured, store, tab=tab,
-                  patients_url=patients_url, pending=len(pending), transactions=transactions,
-                  deposits=deposits, sums=sums, names=store.cached("patient"),
+                  patients_url=patients_url, pending=len(pending), deposits=deposits,
+                  names=store.cached("patient"), short_day=short_day,
                   refreshed=local_time(refreshed), bank_stale=_stale(refreshed),
                   principle_read=local_time(read), principle_stale=_stale(read),
                   last_fetch=store.last_fetch())
@@ -720,4 +781,4 @@ def reopen(akahu_id: str, body: Reopening, staff: CurrentStaff, configured: Conf
     except MatchRefusedError as error:
         raise HTTPException(409, str(error)) from None
     audit(configured, "deposit_reopened", akahu_id=akahu_id, staff=staff.email, undone=undone)
-    return {"url": f"/reconcile?tab={body.status}"}
+    return {"url": "/reconcile?tab=reconciled"}

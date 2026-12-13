@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from dental_practice_admin import akahu, reconcile
 from dental_practice_admin.app import create_app
 from dental_practice_admin.config import ConfigurationError, Settings
+from dental_practice_admin.reconcile import short_day
 from dental_practice_admin.storage import MatchRefusedError, MatchRow, Storage
 from tests.fake.store import canonical
 from tests.fake_akahu import (
@@ -231,7 +232,7 @@ def test_a_deposit_is_matched_to_a_payment_already_in_principle(web: TestClient)
     response = web.post("/reconcile/trans_fake_transfer/match", json={"items": [
         {"payment": "pay-lily:lily-1", "cents": 18500}]})
     assert response.status_code == 200
-    assert "trans_fake_transfer" in web.get("/reconcile?tab=matched").text
+    assert "trans_fake_transfer" in web.get("/reconcile?tab=reconciled").text
     assert "Lily Fake" not in web.get("/reconcile/trans_fake_card").text
 
 
@@ -256,10 +257,10 @@ def test_repeated_deposits_warn_on_the_date_and_show_which_week_was_matched(
     assert 'data-payment="pay-lily:lily-1"' not in different
     assert web.post(url + "/match", json={"items": [
         {"payment": "pay-lily:lily-1", "cents": 18500}]}).status_code == 200
-    page = web.get("/reconcile?tab=matched").text
+    page = web.get("/reconcile?tab=reconciled").text
     assert ">Manual<" in page
-    assert f"Recorded {day}" in page
-    assert f"Recorded {akahu.nz_day(prior['createdAt'])}" not in page
+    assert f"Recorded {short_day(day)}" in page
+    assert f"Recorded {short_day(akahu.nz_day(prior['createdAt']))}" not in page
 
 
 def test_legacy_match_keeps_its_payment_without_guessing_the_method(
@@ -270,7 +271,7 @@ def test_legacy_match_keeps_its_payment_without_guessing_the_method(
     store = Storage(practice.database_path)
     store.db.execute("ALTER TABLE bank_deposits DROP COLUMN method")
     store.close()
-    page = web.get("/reconcile?tab=matched").text
+    page = web.get("/reconcile?tab=reconciled").text
     assert "Lily Fake" in page and "Recorded " in page
     assert ">Manual<" not in page and ">Sum<" not in page
 
@@ -302,7 +303,7 @@ def test_exclude_needs_a_reason_and_undo_restores(web: TestClient) -> None:
                     json={"reason": " "}).status_code == 409
     assert web.post("/reconcile/trans_fake_cheque/exclude",
                     json={"reason": "Bank account check"}).status_code == 200
-    assert "Bank account check" in web.get("/reconcile?tab=excluded").text
+    assert "Bank account check" in web.get("/reconcile?tab=reconciled").text
     assert web.post("/reconcile/trans_fake_cheque/reopen",
                     json={"status": "excluded"}).status_code == 200
     assert "trans_fake_cheque" in web.get("/reconcile").text
@@ -358,12 +359,12 @@ def test_southern_cross_needs_the_whole_previous_day(web: TestClient, practice: 
     store.update_cache("payment", [], ["extra:extra"], stamp)
     assert web.post("/reconcile/sx/match", json=body).status_code == 200
     assert store.claimed_payments() == {(k, k) for k in "abcd"}
-    page = web.get("/reconcile?tab=matched").text
+    page = web.get("/reconcile?tab=reconciled").text
     assert ">Sum<" in page
-    assert page.count(f"Recorded {prior}") == 4
+    assert page.count(f"Recorded {short_day(prior)}") == 4
     assert web.post("/reconcile/sx/reopen", json={"status": "matched"}).status_code == 200
     assert 'data-sum="sx"' in web.get("/reconcile").text
     assert web.post("/reconcile/sx/match", json={"items": body["items"]}).status_code == 200
-    page = web.get("/reconcile?tab=matched").text
+    page = web.get("/reconcile?tab=reconciled").text
     assert ">Manual<" in page and ">Sum<" not in page
     store.close()

@@ -259,15 +259,19 @@ Principle"** until someone ticks it done. This gap is also listed in
 `docs/principle/api-gaps.md`.
 
 ### Page layout (`/reconcile`, Jinja, minimal JS)
-- Header: "Bank data as of …", and **Fetch now**.
-- Tabs, as in Xero:
-  - **To reconcile:** grouped into Batch deposits, Ready (a likely match), and
-    Needs a person.
-  - **Reconciled:** recent matches with method labels and reasons, plus Unreconcile and
-    Remove & redo.
-  - **Excluded:** with Undo.
-  - **Remembered payers.**
-- Every match is confirmed one row at a time. There is no confirm-all.
+- Header: when the bank and Principle were last checked, in red when out of date, and
+  **Check again**.
+- Two tabs:
+  - **Reconcile** is the todo list: only deposits that still need a person, oldest first,
+    in one layout. Each row says what to do in one sentence and has the button that does it:
+    **OK** for an exact match held back for a stated reason, **Done** after fixing Principle
+    (it checks again), or **Find & Match**. **Not a patient payment** asks why.
+  - **Reconciled** holds past work: matches with their method and who made them, and
+    exclusions with their reason, each with Unreconcile or Undo.
+- An exact match with nothing holding it back reconciles itself on Check again, so the todo
+  list never asks for a bare OK. Held back: a deposit staff unreconciled, a card day with
+  another deposit or a $0.00, deleted or already matched payment, and a transfer matched only
+  by first name and initial or sharing its date and amount with another.
 
 ### Writing to Principle (ADR 0005 write rules)
 **Confirming an individual match.** For each ticked invoice the page calls

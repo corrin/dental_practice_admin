@@ -8,6 +8,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from dental_practice_admin import akahu
+from dental_practice_admin.reconcile import short_day
 from dental_practice_admin.storage import Storage
 from tests.settings import fake_settings
 from tests.test_card_settlements import load_cards
@@ -33,19 +34,21 @@ def test_staff_confirm_smartpay_and_investigate_paymark(page: Page, card_replay:
     page.goto(card_replay)
     rows = page.get_by_test_id("deposit-row")
     exact = rows.filter(has_text="$1,874.25")
-    exact.get_by_text("Review 8 payments").click()
+    exact.get_by_text("See the 8 payments").click()
     expect(exact.get_by_role("listitem")).to_have_count(8)
     exact.get_by_role("button", name="OK").click()
     expect(exact).to_have_count(0)
     page.get_by_role("link", name="Reconciled").click()
     expect(exact.get_by_text("Sum", exact=True)).to_be_visible()
-    expect(exact.get_by_role("listitem").filter(has_text="Recorded 2026-12-09")).to_have_count(8)
+    expect(exact.get_by_role("listitem").filter(has_text="Recorded 9 Dec")).to_have_count(8)
     exact.get_by_role("button", name="Unreconcile").click()
     expect(exact).to_have_count(0)
     page.get_by_role("link", name="Reconcile (").click()
-    expect(exact.get_by_text("Review 8 payments")).to_be_visible()
+    expect(exact.get_by_text("See the 8 payments")).to_be_visible()
     short = rows.filter(has_text="$1,876.25")
-    expect(short).to_contain_text("$26.25 more in the bank")
+    expect(short).to_contain_text("$26.25 of")
+    expect(short).to_contain_text("takings isn't in Principle.")
+    expect(short.get_by_role("button", name="Done")).to_be_visible()
     expect(short.get_by_role("button", name="OK")).to_have_count(0)
     short.get_by_role("link", name="Find & Match").click()
     expect(page.locator("[data-payment]:checked")).to_have_count(3)
@@ -107,7 +110,7 @@ def test_staff_review_and_confirm_a_southern_cross_sum(
 
     page.goto(spine["APP_URL"] + "/reconcile")
     row = page.get_by_test_id("deposit-row").filter(has_text="TEST-SUM")
-    row.get_by_text("Review 4 payments").click()
+    row.get_by_text("See the 4 payments").click()
     expect(row.get_by_text("$135.00")).to_have_count(2)
     expect(row.get_by_text("Fake three")).to_be_visible()
     row.get_by_role("button", name="OK").click()
@@ -115,5 +118,5 @@ def test_staff_review_and_confirm_a_southern_cross_sum(
     page.get_by_role("link", name="Reconciled").click()
     expect(row.get_by_role("listitem")).to_have_count(4)
     expect(row.get_by_text("Sum", exact=True)).to_be_visible()
-    prior = (today - timedelta(days=1)).isoformat()
+    prior = short_day((today - timedelta(days=1)).isoformat())
     expect(row.get_by_role("listitem").filter(has_text=f"Recorded {prior}")).to_have_count(4)
