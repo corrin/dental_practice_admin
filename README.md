@@ -453,6 +453,10 @@ off: the reboot, the unattended run and the restore drill. Back up `C:\ProgramDa
 
 Tasks come from the practice's private repository: within five minutes of a merge to its default
 branch, the app installs it, and staff see it on the Reports & scripts page.
+Change `tasks/` and `shared/` through pull requests. For each folder the launcher checks
+that its latest change belongs to a PR merged into the default branch and its contents
+match that merge. If verification fails, the installed reports keep running and staff
+see a warning. Unrelated changes elsewhere in the repository do not block installation.
 
 ### How it runs
 

@@ -60,7 +60,7 @@ Running… the result will open by itself.</div>
 <h2 class="h6 mt-4">Automatic runs</h2>
 {% if jobs %}<div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Report</th><th>Schedule</th><th>Next run</th><th></th></tr></thead><tbody>
 {% for job in jobs %}<tr><td>{{ job.title }}</td><td>{% if job.minutes %}Every {{ job.minutes }} minutes{% else %}{{ days.get(job.weekdays, job.weekdays) }} at {{ job.at }}{% endif %}</td><td>{{ job.next }}</td>
-<td class="text-nowrap"><button class="btn btn-sm btn-outline-primary" onclick="editSchedule({{ loop.index0 }})">Edit</button>
+<td class="text-nowrap">{% if job.available %}<button class="btn btn-sm btn-outline-primary" onclick="editSchedule({{ loop.index0 }})">Edit</button>{% endif %}
 <button class="btn btn-sm btn-outline-secondary" onclick="change('{{ 'resume' if job.next == 'Paused' else 'pause' }}', {id:'{{ job.id }}'})">{{ 'Resume' if job.next == 'Paused' else 'Pause' }}</button>
 <button class="btn btn-sm btn-outline-danger" onclick="change('remove', {id:'{{ job.id }}'})">Remove</button></td></tr>{% endfor %}
 </tbody></table></div>{% else %}<p class="text-secondary mb-0">Nothing runs automatically.</p>{% endif %}

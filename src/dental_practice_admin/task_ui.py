@@ -47,13 +47,15 @@ def manage(request: Request, staff: CurrentStaff) -> Any:
                           "reviewed": False, "review_url": json.loads(review.read_text(
                               encoding="utf-8"))["url"] if review.exists() else ""})
     titles = {task["name"]: task["title"] for task in installed}
+    reviewed = {task["name"]: task["title"] for task in installed if task["reviewed"]}
     with schedules.open_schedules(settings) as scheduler:
         jobs = []
         for j in scheduler.get_jobs():
             interval = isinstance(j.trigger, IntervalTrigger)
             fields = {} if interval else {f.name: str(f) for f in j.trigger.fields}
-            jobs.append({"id": j.id, "name": j.name, "title": titles[j.name],
-                "inputs": j.args[1],
+            jobs.append({"id": j.id, "name": j.name, "available": j.name in reviewed,
+                "title": reviewed.get(j.name, f"{j.name} (unavailable)"),
+                "inputs": j.args[-1],
                 "next": j.next_run_time.strftime("%a %d %b, %I:%M %p")
                     if j.next_run_time else "Paused",
                 "minutes": int(j.trigger.interval.total_seconds() / 60) if interval else 0,
