@@ -522,9 +522,10 @@ def auto_reconcile(settings: Settings, store: Storage, received: set[str]) -> No
 
 
 def short_day(day: str) -> str:
-    """Day and month, such as 10 Dec."""
+    """10 Dec, with the year only when it is not this year's."""
     parsed = date.fromisoformat(day)
-    return f"{parsed.day} {parsed:%b}"
+    year = "" if parsed.year == datetime.now(akahu.NZ).year else f" {parsed.year}"
+    return f"{parsed.day} {parsed:%b}{year}"
 
 
 def dollars(amount: int) -> str:

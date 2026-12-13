@@ -40,7 +40,8 @@ def test_staff_confirm_smartpay_and_investigate_paymark(page: Page, card_replay:
     expect(exact).to_have_count(0)
     page.get_by_role("link", name="Reconciled").click()
     expect(exact.get_by_text("Sum", exact=True)).to_be_visible()
-    expect(exact.get_by_role("listitem").filter(has_text="Recorded 9 Dec")).to_have_count(8)
+    recorded = f"Recorded {short_day('2026-12-09')}"
+    expect(exact.get_by_role("listitem").filter(has_text=recorded)).to_have_count(8)
     exact.get_by_role("button", name="Unreconcile").click()
     expect(exact).to_have_count(0)
     page.get_by_role("link", name="Reconcile (").click()

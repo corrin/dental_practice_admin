@@ -202,7 +202,8 @@ def test_repeat_reference_identifies_patient_without_taking_another_week(
     receipt(db, "earlier", "Direct Deposit", "2026-11-26", 5000)
     db.match_deposit("old", [MatchRow("one", "bill-matched", 5000, "matched")], "staff")
     page = review(tmp_path)
-    assert page.count("Enter a $50.00 Direct Deposit for Casey Fake, dated 10 Dec") == 1
+    day = reconcile.short_day("2026-12-10")
+    assert page.count(f"Enter a $50.00 Direct Deposit for Casey Fake, dated {day},") == 1
     assert "Same bank details as Casey Fake&#39;s earlier payments." in page
     with TestClient(create_app(fake_settings(tmp_path))) as web:
         find = web.get("/reconcile/week").text
@@ -225,13 +226,14 @@ def test_exact_insurer_batch_reconciles_itself_until_staff_reopen_it(
     reconcile.auto_reconcile(fake_settings(tmp_path), db, {"sx"})
     page = review(tmp_path)
     assert not db.deposits("matched") and 'data-sum="sx"' in page
-    assert "Matches 2 Southern Cross payments on 3 Dec exactly." in page
+    day = reconcile.short_day("2026-12-03")
+    assert f"Matches 2 Southern Cross payments on {day} exactly." in page
     assert "Someone unreconciled this deposit." in page
 
 
 @pytest.mark.parametrize(("receipts", "say"), [
-    (1, "$25.00 of 9 Dec Smartpay takings isn&#39;t in Principle."),
-    (3, "Principle has $25.00 more Smartpay than the bank for 9 Dec."),
+    (1, "$25.00 of {day} Smartpay takings isn&#39;t in Principle."),
+    (3, "Principle has $25.00 more Smartpay than the bank for {day}."),
 ])
 def test_a_card_day_that_does_not_add_up_says_what_to_fix(
     db: Storage, tmp_path: Path, receipts: int, say: str,
@@ -242,6 +244,7 @@ def test_a_card_day_that_does_not_add_up_says_what_to_fix(
     for key in "abc"[:receipts]:
         receipt(db, key, "Shift4", "2026-12-09", 2500)
     page = review(tmp_path)
+    say = say.format(day=reconcile.short_day("2026-12-09"))
     assert say in page and "data-fetch>Done</button>" in page
     assert "data-sum=" not in page
 
@@ -254,3 +257,9 @@ def test_an_unknown_payer_asks_what_it_paid_for(db: Storage, tmp_path: Path) -> 
     assert "No patient has this name or bank details." in page
     assert 'class="btn btn-primary" href="/reconcile/odd">Find &amp; Match' in page
     assert "Not a patient payment</summary>" in page
+
+
+def test_dates_carry_the_year_only_outside_this_year() -> None:
+    this_year = datetime.now(akahu.NZ).year
+    assert reconcile.short_day(f"{this_year}-12-10") == "10 Dec"
+    assert reconcile.short_day(f"{this_year - 1}-12-10") == f"10 Dec {this_year - 1}"
