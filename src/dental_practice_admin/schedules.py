@@ -287,7 +287,8 @@ async def _run_one(settings: Settings, store: Storage, identifier: str, job: Any
                    due: datetime) -> int:
     """Run one claimed occurrence, for the day it was due; 1 if it did not succeed."""
     try:
-        name, inputs = job.args
+        # Legacy schedules store a pinned revision between the name and inputs.
+        name, inputs = job.name, job.args[-1]
         script = task_files.load(settings, name, task_files.current(settings, name),
                                  inputs, "scheduler", due.astimezone().date())
         await scripts.recorded(settings, script, job.name,

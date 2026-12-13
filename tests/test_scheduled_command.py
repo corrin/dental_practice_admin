@@ -149,3 +149,51 @@ def test_the_launcher_refuses_to_run_tasks_nobody_outside_would_hear_about(
     monkeypatch.setattr(schedules, "Settings", lambda: configured)
     with pytest.raises(ConfigurationError, match="ADMIN_HEALTHCHECKS_PING_URL"):
         schedules.main()
+
+
+def saved_with_a_revision(name: str, revision: str, inputs: dict[str, object]) -> None:
+    """The shape of schedules saved while each pinned a revision; the launcher reads only args."""
+
+
+def test_a_schedule_saved_with_a_revision_runs_the_installed_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configured = settings(tmp_path)
+    install_fake(tmp_path)
+    with schedules.open_schedules(configured) as scheduler:
+        scheduler.add_job(saved_with_a_revision, "interval", minutes=5, id="f" * 32,
+                          name="fake_report", args=["fake_report", "e" * 40, {"numbers": [7]}],
+                          next_run_time=datetime.now(UTC) - timedelta(seconds=1))
+    monkeypatch.setattr(schedules, "Settings", lambda: configured)
+    monkeypatch.setattr(task_files, "sync", lambda _: None)
+    assert schedules.main() == 0
+    store = Storage(configured.database_path)
+    try:
+        [result] = store.recent_runs()
+        assert result.outcome is Outcome.SUCCEEDED
+    finally:
+        store.close()
+
+
+def test_removed_schedule_stays_manageable(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from dental_practice_admin.app import create_app
+    from dental_practice_admin.config import SignIn
+    from tests.fake_akahu import FAKE_AKAHU_SETTINGS
+
+    configured = settings(tmp_path).model_copy(update={
+        "sign_in": SignIn.DEVELOPER, "openai_api_key": SecretStr("fake-ai"),
+        **FAKE_AKAHU_SETTINGS,
+    })
+    install_fake(tmp_path)
+    with schedules.open_schedules(configured) as scheduler:
+        scheduler.add_job(saved_with_a_revision, "interval", minutes=5, id="f" * 32,
+                          name="fake_report", args=["fake_report", "e" * 40, {"numbers": [7]}])
+    with TestClient(create_app(configured)) as client:
+        assert '"inputs": {"numbers": [7]}' in client.get("/").text
+        (configured.data_dir / "installed/fake_report/current").unlink()
+        page = client.get("/tasks/manage")
+        assert "fake_report (unavailable)" in page.text
+        assert "Remove</button>" in page.text
+        assert 'onclick="editSchedule(' not in page.text

@@ -213,6 +213,22 @@ def current(settings: Settings, name: str) -> str:
     return (settings.data_dir / "installed" / name / "current").read_text(encoding="utf-8")
 
 
+def _verify_task_code(repo: Any, revision: str) -> None:
+    """Unrelated commits can follow a merge. Compare the directories we install by Git tree."""
+    head = {entry.path: entry.sha for entry in repo.get_git_tree(revision).tree}
+    for path in ("tasks", "shared"):
+        change = next(iter(repo.get_commits(sha=revision, path=path)), None)
+        if change is None and path == "shared" and path not in head:
+            continue
+        for pull in change.get_pulls() if change else ():
+            if pull.merged_at and pull.base.ref == repo.default_branch and pull.merge_commit_sha:
+                tree = repo.get_git_tree(pull.merge_commit_sha)
+                if {entry.path: entry.sha for entry in tree.tree}.get(path) == head.get(path):
+                    break
+        else:
+            raise ValueError(f"{path} at {revision} does not match a merged PR")
+
+
 def sync(settings: Settings) -> None:
     """Install every task on the practice repository's default branch; a merge is the approval.
 
@@ -224,9 +240,10 @@ def sync(settings: Settings) -> None:
     root = settings.data_dir / "installed"
     repo = repository(settings)
     revision = repo.get_branch(repo.default_branch).commit.sha
-    synced = root / "synced"
+    synced = root / "verified-revision"
     if synced.is_file() and synced.read_text(encoding="utf-8") == revision:
         return
+    _verify_task_code(repo, revision)
     shared = {}
     with suppress(UnknownObjectException):
         shared = {item.name: item.decoded_content

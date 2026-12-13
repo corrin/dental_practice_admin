@@ -297,6 +297,13 @@ def fake_repository(revision: str, tasks: dict[str, dict[str, bytes]]) -> MagicM
     repo.default_branch = "main"
     repo.get_branch.return_value.commit.sha = revision
 
+    repo.get_git_tree.return_value.tree = [
+        SimpleNamespace(path=path, sha=revision) for path in ("tasks", "shared")]
+    change = MagicMock()
+    change.get_pulls.return_value = [SimpleNamespace(
+        merged_at=datetime.now(UTC), base=SimpleNamespace(ref="main"), merge_commit_sha="a" * 40)]
+    repo.get_commits.return_value = [change]
+
     def contents(path: str, ref: str) -> Any:
         assert ref == revision
         if path == "shared":
@@ -347,6 +354,43 @@ def test_tasks_follow_the_default_branch(tmp_path: Path, monkeypatch: pytest.Mon
     removed.get_contents.reset_mock()
     task_files.sync(configured)
     removed.get_contents.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["tasks", "shared"])
+@pytest.mark.parametrize("fault", ["direct", "unmerged", "wrong_base", "different_tree"])
+def test_unapproved_code_preserves_installed_tasks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, fault: str,
+) -> None:
+    configured = settings(tmp_path)
+    install_fake(tmp_path)
+    repo = fake_repository("5" * 40, {"fake_report": task("fake_report", "changed")})
+    changes = repo.get_commits.return_value
+    pull = changes[0].get_pulls.return_value[0]
+    if fault == "direct":
+        target = path
+        direct = [SimpleNamespace(get_pulls=lambda: [])]
+        repo.get_commits.side_effect = lambda sha, path: direct if path == target else changes
+    elif fault == "unmerged":
+        pull.merged_at = None
+    elif fault == "wrong_base":
+        pull.base.ref = "feature"
+    else:
+        head = repo.get_git_tree.return_value
+        other = SimpleNamespace(tree=[item for item in head.tree if item.path != path])
+        repo.get_git_tree.side_effect = lambda sha: head if sha == "5" * 40 else other
+    monkeypatch.setattr(task_files, "repository", lambda _: repo)
+    with pytest.raises(ValueError, match="merged PR"):
+        task_files.sync(configured)
+    assert task_files.current(configured, "fake_report") == REVISION
+    repo.get_contents.assert_not_called()
+
+
+def test_repository_without_shared_code_needs_only_task_approval() -> None:
+    repo = fake_repository("5" * 40, {})
+    repo.get_git_tree.return_value.tree = repo.get_git_tree.return_value.tree[:1]
+    changes = repo.get_commits.return_value
+    repo.get_commits.side_effect = lambda sha, path: changes if path == "tasks" else []
+    task_files._verify_task_code(repo, "5" * 40)
 
 
 def test_one_invalid_task_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
