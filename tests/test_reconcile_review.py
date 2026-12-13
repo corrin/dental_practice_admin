@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from dental_practice_admin import akahu
+from dental_practice_admin import akahu, reconcile
 from dental_practice_admin.app import create_app
 from dental_practice_admin.storage import MatchRow, Storage
 from tests.settings import fake_settings
@@ -118,6 +118,21 @@ def test_full_name_in_bank_order(db: Storage, tmp_path: Path, part: str,
     db.record_deposits([akahu.Deposit("conflict", "2026-12-03", 3000, "Automatic Payment",
                                       part, code, "Sam")], STAMP)
     assert 'data-sum="conflict"' not in review(tmp_path)
+
+
+def test_automatic_links_only_unique_existing_transfers(db: Storage, tmp_path: Path) -> None:
+    settings = fake_settings(tmp_path)
+    db.record_deposits([akahu.Deposit("bank", "2026-12-03", 3000, "Direct Credit",
+                                      "casey fake", "", "")], STAMP)
+    receipt(db, "right", "Direct Deposit", "2026-12-03", 3000)
+    receipt(db, "other", "Direct Deposit", "2026-12-03", 3000, "two")
+    reconcile.auto_reconcile(settings, db, {"bank"})
+    assert not db.deposits("matched")
+    db.update_cache("payment", [], ["other:bill-other"], STAMP)
+    reconcile.auto_reconcile(settings, db, set())
+    assert not db.deposits("matched")
+    reconcile.auto_reconcile(settings, db, {"bank"})
+    assert db.deposits("matched")[0]["matches"][0]["principle_transaction_id"] == "right"
 
 
 def test_partner_reference_overrides_payer_name(db: Storage, tmp_path: Path) -> None:

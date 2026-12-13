@@ -1,4 +1,4 @@
-"""Bank reconciliation, Phase 1: every deposit, matched by hand (docs/bank-reconciliation.md).
+"""Local bank reconciliation (docs/bank-reconciliation.md).
 
 Showing the page reads only this app's database. Fetch now reads Akahu and Principle into it.
 Principle is never written: a match records which payments or invoices a deposit was for, and
@@ -54,9 +54,11 @@ async def fetch(settings: Settings, store: Storage,
     if oldest is not None:
         since = min(since, date.fromisoformat(oldest))
     problems = []
+    received: set[str] = set()
     try:
         statement = await akahu.statement(settings, since, bank)
         store.record_deposits(statement.deposits, statement.refreshed)
+        received = {d.akahu_id for d in statement.deposits}
     except (httpx.HTTPError, akahu.AkahuError) as error:
         problems.append(f"Akahu: {error}")
     try:
@@ -67,6 +69,8 @@ async def fetch(settings: Settings, store: Storage,
     except (PrincipleError, CallError, httpx.HTTPError) as error:
         problems.append(f"Principle: {error}")
     store.record_fetch(problems)
+    if not problems:
+        auto_reconcile(settings, store, received)
     return problems
 
 
@@ -375,6 +379,7 @@ def transfer_review(store: Storage, deposits: list[dict[str, Any]], payments: li
         reason = "Previous bank details" if known else "Full name"
         if partial:
             reason = "First name and surname initial"
+        d["full_identity"] = bool(full_names or alternate) and not partial
         d["review"] = f"{reason}, date and amount agree."
         if ordinal:
             count = sum(payment_method(p).casefold() == "direct deposit" and
@@ -452,6 +457,47 @@ def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
         elif evidence := copay_evidence(invoices, by_invoice, day, channel, d["difference"]):
             d["copay"] = evidence
     return sums
+
+
+def auto_reconcile(settings: Settings, store: Storage, received: set[str]) -> None:
+    """Link whole card days and unique named transfers already recorded in Principle."""
+    deposits = store.deposits("open")
+    payments = store.cached("payment")
+    sums = suggestions_for(store, deposits, open_items(store)[0])
+    decided = {card_day(d) for status in ("matched", "excluded") for d in store.deposits(status)}
+    claimed = store.claimed_payments()
+    bank_counts = Counter((d["date"], d["amount_cents"]) for d in deposits)
+    direct_counts = Counter((akahu.nz_day(p["createdAt"]), cents(p["amount"]))
+                            for p in payments.values()
+                            if payment_method(p).casefold() == "direct deposit")
+    for d in deposits:
+        key = d["akahu_id"]
+        card = card_day(d)
+        if key not in received or key not in sums or d["method"] is not None:
+            continue
+        if card:
+            channel, day = card
+            # A balanced remainder can conceal a split day or an unresolved zero payment.
+            if card in decided or any(
+                payment_method(p).casefold() in CARD_METHODS[channel]
+                and akahu.nz_day(p["createdAt"]) == day
+                and (p.get("deleted") or cents(p["amount"]) <= 0
+                     or (p["id"], p["invoiceId"]) in claimed) for p in payments.values()
+            ):
+                continue
+        else:
+            pair = (d["date"], d["amount_cents"])
+            if (not d.get("full_identity") or d.get("label") != "Direct Deposit"
+                    or bank_counts[pair] != 1 or direct_counts[pair] != 1):
+                continue
+        rows = [MatchRow(p["patient_id"], p["invoice_id"], p["cents"], payments[p["key"]]["id"])
+                for p in sums[key]]
+        try:
+            store.match_deposit(key, rows, "Bank reconciliation", method="automatic")
+        except MatchRefusedError:
+            continue
+        audit(settings, "deposit_matched", akahu_id=key, staff="Bank reconciliation",
+              method="automatic", matches=[asdict(row) for row in rows])
 
 
 @router.get("", response_class=HTMLResponse)

@@ -177,10 +177,11 @@ async def test_fetch_reads_deposits_payments_unpaid_invoices_and_names(
     assert await _fetch(practice) == []
     store = Storage(practice.database_path)
     payments, invoices = reconcile.open_items(store)
-    assert len(store.deposits("open")) == 3
+    assert len(store.deposits("open")) == 2
+    card, = store.deposits("matched")
+    assert card["method"] == "automatic" and len(card["matches"]) == 2
     assert {(p["patient"], p["method"], p["cents"]) for p in payments} == {
-        ("Lily Fake", "Direct Deposit", 18500),
-        ("Card Fake-One", "Credit Card", 120000), ("Card Fake-Two", "Credit Card", 78000)}
+        ("Lily Fake", "Direct Deposit", 18500)}
     assert {(i["key"], i["cents"]) for i in invoices} == {("tom-1", 9000), ("spaced-1", 6000)}
     assert next(i for i in invoices if i["key"] == "spaced-1")["patient"].startswith(
         "Unreadable")
@@ -221,7 +222,8 @@ async def web(practice: Settings) -> AsyncIterator[TestClient]:
 
 def test_find_and_match_offers_the_recorded_payment_first(web: TestClient) -> None:
     page = web.get("/reconcile/trans_fake_transfer").text
-    assert page.index("Lily Fake") < page.index("Card Fake-One")
+    assert page.index("Lily Fake") < page.index("Unpaid invoices")
+    assert "Card Fake-One" not in page
 
 
 def test_a_deposit_is_matched_to_a_payment_already_in_principle(web: TestClient) -> None:
@@ -313,12 +315,15 @@ def test_undoing_a_match_keeps_who_made_it_in_the_audit(
     web.post("/reconcile/trans_fake_transfer/reopen", json={"status": "matched"})
     events = [json.loads(line) for line in (
         practice.data_dir / "audits" / "bank-reconciliation.jsonl").read_text().splitlines()]
+    assert events[0]["method"] == "automatic"
+    events = events[1:]
     assert [e["event"] for e in events] == ["deposit_matched", "deposit_reopened"]
     assert events[1]["undone"]["decided_by"] == events[0]["staff"]
 
 
 def test_southern_cross_needs_the_whole_previous_day(web: TestClient, practice: Settings) -> None:
     store = Storage(practice.database_path)
+    store.reopen_deposit("trans_fake_card", "matched")
     today = datetime.now(akahu.NZ).date()
     prior = (today - timedelta(days=1)).isoformat()
     stamp = datetime.now(UTC).isoformat()

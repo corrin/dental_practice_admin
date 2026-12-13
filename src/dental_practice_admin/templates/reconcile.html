@@ -8,6 +8,8 @@
 {% block title %}Bank reconciliation{% endblock %}
 {% block body %}
 <h1>Bank reconciliation</h1>
+<p class="quiet">Fetch now moves exact card settlements and unique full-name transfers already in Principle to Reconciled.
+Use Unreconcile there to keep a deposit open for review. Matching here never records a payment in Principle.</p>
 <p>
   <span class="tag {% if bank_stale %}failed{% endif %}" data-automation-id="bank-as-of">Bank data as of {{ refreshed }}</span>
   <span class="tag {% if principle_stale %}failed{% endif %}" data-automation-id="principle-as-of">Principle read at {{ principle_read }}</span>

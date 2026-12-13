@@ -43,16 +43,16 @@ def test_automatic_cards_respect_review_and_undo(tmp_path: Path) -> None:
     load_cards(store)
     keys = {d["akahu_id"] for d in store.deposits("open")}
     store.record_fetch(["Bank unavailable"])
-    reconcile.auto_cards(settings, store, keys)
+    reconcile.auto_reconcile(settings, store, keys)
     assert not store.deposits("matched")
     store.record_fetch([])
-    reconcile.auto_cards(settings, store, keys)
+    reconcile.auto_reconcile(settings, store, keys)
     done = store.deposits("matched")
     assert len(done) == 61
     assert {d["method"] for d in done} == {"automatic"}
     assert all(m["principle_transaction_id"] for d in done for m in d["matches"])
     store.reopen_deposit(done[0]["akahu_id"], "matched")
-    reconcile.auto_cards(settings, store, keys)
+    reconcile.auto_reconcile(settings, store, keys)
     assert len(store.deposits("matched")) == 60
     assert len(store.deposits("open")) == 24
     store.close()
