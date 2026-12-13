@@ -281,6 +281,12 @@ def test_a_run_with_every_row_handled_says_nothing_is_left(pages: Pages) -> None
     assert "Fake Done" in handled
 
 
+def test_a_row_without_an_id_always_stays_open(pages: Pages) -> None:
+    run_id = _ran(pages, "succeeded", "complete", {"for_staff": [{"patient": "Every patient"}]})
+    open_rows, handled = _tables(pages.client.get(f"/runs/{run_id}").text)
+    assert "Every patient" in open_rows and handled == ""
+
+
 def test_an_undone_row_returns_to_the_open_rows(pages: Pages) -> None:
     run_id = _ran(pages, "succeeded", "complete",
                   {"for_staff": [{"patient": "Fake Done", "id": "fake-done"}]})
