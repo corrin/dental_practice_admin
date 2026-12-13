@@ -415,7 +415,7 @@ def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
     fresh = bool(last and not last[1] and not _stale(store.bank_refreshed())
                  and not _stale(store.cache_mark("payment")))
     for d in deposits:
-        for key in ("review", "label", "review_patient", "warning", "copay", "enter"):
+        for key in ("review", "label", "review_patient", "warning", "copay", "enter", "moved"):
             d.pop(key, None)
     sums = southern_cross_sums(deposits, payments) if fresh else {}
     # Matched insurer payments and prior instalments still explain open balances.
@@ -456,6 +456,17 @@ def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
             sums[d["akahu_id"]] = rows
         elif evidence := copay_evidence(invoices, by_invoice, day, channel, d["difference"]):
             d["copay"] = evidence
+    # "Credit Card" counts as Smartpay, but staff also choose it for Paymark's credit cards:
+    # the Smartpay deposit is then short exactly what the Paymark deposit is over.
+    shortfall = {d["card_day"]: d for d in deposits if d.get("channel") == "Paymark"
+                 and "warning" not in d and d["akahu_id"] not in sums and d["difference"] > 0}
+    for d in deposits:
+        paymark = shortfall.get(d.get("card_day", "")) if d.get("channel") == "Smartpay" else None
+        if paymark and "warning" not in d and d["difference"] == -paymark["difference"]:
+            fits = [p for p in d["card_rows"] if p["method"].casefold() == "credit card"
+                    and p["cents"] == paymark["difference"]]
+            d["moved"] = paymark["moved"] = {"cents": paymark["difference"],
+                                             "payment": fits[0] if len(fits) == 1 else None}
     return sums
 
 
@@ -550,6 +561,16 @@ def todo(d: dict[str, Any], sums: dict[str, list[dict[str, Any]]],
         channel, day = d["channel"], d["card_day"]
         if d.get("warning"):
             return {"say": d["warning"], "primary": "done"}
+        if moved := d.get("moved"):
+            p = moved["payment"]
+            say = (f"{p['patient']}'s {dollars(p['cents'])} Credit Card payment on"
+                   f" {short_day(day)} went through Paymark.") if p else (
+                f"{dollars(moved['cents'])} of Credit Card payments on {short_day(day)}"
+                " went through Paymark.")
+            return {"say": say, "primary": "done",
+                    "detail": ("Change its method in Principle to Paymark Credit card,"
+                               if p else "Find them, change their method in Principle to"
+                               " Paymark Credit card,") + " then press Done."}
         gap = d["difference"]
         if gap > 0:
             hint = d.get("copay")

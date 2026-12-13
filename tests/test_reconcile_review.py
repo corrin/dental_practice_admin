@@ -258,6 +258,32 @@ def test_a_card_day_that_does_not_add_up_says_what_to_fix(
     assert "data-sum=" not in page
 
 
+@pytest.mark.parametrize(("credit", "say", "detail"), [
+    (2500, "Sam Fake&#39;s $25.00 Credit Card payment on {day} went through Paymark.",
+     "Change its method in Principle to Paymark Credit card, then press Done."),
+    (1500, "$25.00 of Credit Card payments on {day} went through Paymark.",
+     "Find them, change their method in Principle to Paymark Credit card, then press Done."),
+])
+def test_a_card_payment_under_the_wrong_terminal_is_one_fix(
+    db: Storage, tmp_path: Path, credit: int, say: str, detail: str,
+) -> None:
+    db.record_deposits([
+        akahu.Deposit("smart", "2026-12-10", 5000, "Direct Credit Shift4", "051",
+                      "Shift4", "FAKE 09/12"),
+        akahu.Deposit("pay", "2026-12-09", 7500, "EFTPOS PAYMARK", "PAYMARK", "1", "ALL CARDS"),
+    ], STAMP)
+    db.update_cache("payment_from", [], [], "2026-12-01")
+    receipt(db, "a", "Shift4", "2026-12-09", 5000)
+    receipt(db, "b", "EFTPOS", "2026-12-09", 5000)
+    receipt(db, "c", "Credit Card", "2026-12-09", credit, "two")
+    if credit != 2500:
+        receipt(db, "d", "Credit Card", "2026-12-09", 2500 - credit)
+    page = review(tmp_path)
+    assert page.count(say.format(day=reconcile.short_day("2026-12-09"))) == 2
+    assert page.count(detail) == 2
+    assert "entered twice" not in page and "takings isn&#39;t in" not in page
+
+
 def test_an_unknown_payer_asks_what_it_paid_for(db: Storage, tmp_path: Path) -> None:
     db.record_deposits([akahu.Deposit("odd", "2026-12-03", 23000, "Direct Credit",
                                       "nobody known", "", "")], STAMP)
