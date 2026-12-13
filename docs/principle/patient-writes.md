@@ -34,6 +34,23 @@ staging's `recordings/measurements.json`.
   holds the old name. The lag after a rename is unmeasured; the recorder's update keeps the name.
 - The fake models it only with `SIMULATE_PRINCIPLE_SPEED=1`; otherwise it indexes at once.
 
+## Showing a reminder on the patient profile
+
+[Patient tags](https://help.principle.dental/en/articles/5213318-using-patient-tags) appear as
+chips in the general patient profile header. A single tag was visible on opening the profile
+and after a reload, without scrolling or entering an appointment. There was no modal or flash.
+Visibility with many tags and visibility under other staff permissions are unverified.
+
+Use `listPatientTags` across all pages and reuse the matching name. A new catalogue entry
+requires `createPatientTag`. The `tags` array on `getPatient` contains named references.
+`updatePatient` takes the IDs as strings along with the required profile fields above. Preserve
+other IDs when changing the list. Read back the references and check the visible profile.
+Clearing a test patient's only tag with an empty list restored its original empty list.
+
+Verified 2026-12-13 with a staging dummy round trip and a requested production dummy reminder
+on build `main.342dcd87d4dd6b9f.js`. The API read-back differed only in tags and update time.
+The browser check matched the dummy identity and the exact label in `pr-patient-profile-header`.
+
 ## Uploading a file to a patient
 
 **What:** `uploadPatientFile` (`POST /v1/patients/{patientId}/files`) is multipart: `file` and
