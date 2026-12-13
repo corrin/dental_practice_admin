@@ -38,7 +38,8 @@ class Directory:
         ids = [name for name, p in self.people.items() if any(
             m["contactGroupMembership"]["contactGroupResourceName"] == group["resourceName"]
             for m in p["memberships"])]
-        return dict(group, memberCount=len(ids) + self.extra_count, memberResourceNames=ids[:limit])
+        return {"resourceName": group["resourceName"], "name": group["name"],
+                "memberCount": len(ids) + self.extra_count, "memberResourceNames": ids[:limit]}
 
     def batch_get(self, names: Annotated[list[str], Query(alias="resourceNames")]) -> Record:
         self.reads.update(names)

@@ -2,9 +2,9 @@ from pathlib import Path
 
 import httpx2 as httpx
 import pytest
-from scripts.record_principle_wire import Capture
+from scripts.record_principle_wire import Capture, covers, joined, recorded, shape_of
 
-from dental_practice_admin.config import ConfigurationError
+from dental_practice_admin.config import ConfigurationError, Environment, Settings
 from dental_practice_admin.google_contacts import PEOPLE, reconcile, sync
 from tests.fake_contacts import Directory
 from tests.settings import fake_settings
@@ -76,3 +76,18 @@ async def test_contact_recordings_cover_every_operation_without_the_token_exchan
         "google-contacts/" + operation for operation in (
             "listGroups", "createGroup", "getGroup", "batchGet",
             "batchCreateContacts", "updateContact", "deleteContact")}
+
+
+@pytest.mark.integration
+async def test_google_directory_matches_recorded_group_and_contact_shapes() -> None:
+    settings = Settings(environment=Environment.PRODUCTION)
+    capture = Capture(httpx.ASGITransport(app=Directory().app))
+    async with httpx.AsyncClient(transport=capture, base_url=PEOPLE) as api:
+        await reconcile(api, {"+641": "Jane Smith"}, apply=True)
+        await reconcile(api, {"+641": "Jane Smith"}, apply=False)
+    for exchange in capture.exchanges:
+        responses = recorded(settings, exchange.name)
+        assert responses, f"Missing recording for {exchange.name}"
+        real = joined([shape_of(response) for response in responses])[0]
+        simulated = httpx.Response(exchange.status, content=exchange.body).json()
+        assert covers(real, shape_of(simulated)) == []

@@ -33,12 +33,17 @@ The task uses only the configured mailbox. Protect the key accordingly.
 3. Set `ADMIN_GOOGLE_CONTACTS_USER` to the phone's Workspace email. Run
    `scripts/install_server.ps1` with `-ContactsKey` pointing to the downloaded JSON outside
    the checkout. Upgrades reuse `ADMIN_DATA_ROOT\secrets\google-contacts.json`.
-4. Preview with `{}` before scheduling with `{"apply": true}`. Review skipped numbers.
+4. Compare the phone's existing entries with the eligible numbers. Save the overlaps in
+   the private schedule's `preserve` array as international numbers. Use an empty array
+   only if there are no overlaps. Preview with that array and `apply` set to false, review
+   the counts, then schedule with the same array and `apply` set to true. Include new
+   manual overlaps before the next run. Never put real numbers in the task source.
    A group is an organisational label. Other apps allowed to read the account's contacts
    may also see these names and numbers.
 
-## Not yet measured
+## Checking the result
 
-- The People API's write rate for one account, which sets how long the first full sync takes.
-- How long the phone takes to show a change.
-- That SMS gateway reports and Text check are unchanged once contacts exist on the phone.
+Compare the managed names and numbers with the handset after Android finishes syncing.
+Check that a second preview proposes no changes and that Text check still passes.
+The first rollout created 2,742 contacts in 14 batches in 123 seconds. All managed
+numbers matched on the handset within two minutes of the last batch.
