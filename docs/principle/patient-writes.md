@@ -51,6 +51,13 @@ Verified 2026-12-13 with a staging dummy round trip and a requested production d
 on build `main.342dcd87d4dd6b9f.js`. The API read-back differed only in tags and update time.
 The browser check matched the dummy identity and the exact label in `pr-patient-profile-header`.
 
+The edit form calls the first phone field **Primary Contact Number**. Its **Label** combobox
+offers Mobile, Home and Work. Labels are editable, so other values are possible. On a staging
+dummy, typing malformed text into **Email** marked it invalid and disabled **Update Patient**
+before submission. Closing without saving left the record unchanged. The form cannot be
+relied on to save a tag while the email is invalid. Checked with the authenticated browser
+session on 2026-12-13.
+
 ## Uploading a file to a patient
 
 **What:** `uploadPatientFile` (`POST /v1/patients/{patientId}/files`) is multipart: `file` and
