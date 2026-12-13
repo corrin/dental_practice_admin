@@ -244,10 +244,15 @@ def run_detail(
 ) -> HTMLResponse:
     """One run's result, with its coverage stated rather than implied."""
     run = visible_run(store, run_id, staff)
+    open_rows = store.open_for_staff(run)
+    rows = (run.detail or {}).get("for_staff", [])
     return render(request, "run.html", staff, configured, store, run=run,
                   title=task_files.title(configured, run.task),
                   has_audit=(configured.data_dir / "audits" / f"{run_id}.jsonl").is_file(),
                   has_printable=printable_path(configured, run_id).is_file(),
+                  columns=[key for key in rows[0] if key not in ("href", "id")] if rows else [],
+                  open_rows=open_rows,
+                  handled_rows=[row for row in rows if row not in open_rows],
                   handled=store.handled(run.task))
 
 

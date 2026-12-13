@@ -253,6 +253,49 @@ def test_a_list_for_staff_is_announced_and_shown(pages: Pages) -> None:
     assert 'href="https://principle.invalid/patients/fake"' in run
 
 
+def _tables(page: str) -> tuple[str, str]:
+    """The run page's open table and its collapsed handled section, as HTML."""
+    page = page.split('data-automation-id="technical-details"', 1)[0]
+    handled = page.split('data-automation-id="handled-rows"', 1)
+    return handled[0], handled[1] if len(handled) == 2 else ""
+
+
+def test_handled_rows_are_collapsed_below_the_rows_still_open(pages: Pages) -> None:
+    rows = [{"patient": "Fake Open", "id": "fake-open"},
+            {"patient": "Fake Done", "id": "fake-done"}]
+    run_id = _ran(pages, "succeeded", "complete", {"for_staff": rows})
+    pages.store.mark_handled("fake_report", "fake-done", "fake-staff")
+    open_rows, handled = _tables(pages.client.get(f"/runs/{run_id}").text)
+    assert "Fake Open" in open_rows and "Fake Done" not in open_rows
+    assert "1 handled" in handled and "Fake Done" in handled and "Fake Open" not in handled
+    assert 'data-unhandle="fake-done"' in handled
+
+
+def test_a_run_with_every_row_handled_says_nothing_is_left(pages: Pages) -> None:
+    run_id = _ran(pages, "succeeded", "complete",
+                  {"for_staff": [{"patient": "Fake Done", "id": "fake-done"}]})
+    pages.store.mark_handled("fake_report", "fake-done", "fake-staff")
+    open_rows, handled = _tables(pages.client.get(f"/runs/{run_id}").text)
+    assert "Nothing for staff to fix" in open_rows
+    assert 'data-automation-id="for-staff"' not in open_rows
+    assert "Fake Done" in handled
+
+
+def test_a_row_without_an_id_always_stays_open(pages: Pages) -> None:
+    run_id = _ran(pages, "succeeded", "complete", {"for_staff": [{"patient": "Every patient"}]})
+    open_rows, handled = _tables(pages.client.get(f"/runs/{run_id}").text)
+    assert "Every patient" in open_rows and handled == ""
+
+
+def test_an_undone_row_returns_to_the_open_rows(pages: Pages) -> None:
+    run_id = _ran(pages, "succeeded", "complete",
+                  {"for_staff": [{"patient": "Fake Done", "id": "fake-done"}]})
+    pages.store.mark_handled("fake_report", "fake-done", "fake-staff")
+    pages.store.unmark_handled("fake_report", "fake-done")
+    open_rows, handled = _tables(pages.client.get(f"/runs/{run_id}").text)
+    assert "Fake Done" in open_rows and handled == ""
+
+
 def test_stopped_automatic_runs_are_announced(pages: Pages) -> None:
     assert ATTENTION not in pages.client.get("/").text
     _ran(pages, "succeeded", "complete", {})
