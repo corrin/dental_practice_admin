@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -86,7 +87,9 @@ def verify(data: dict[str, Any], amounts: tuple[int, ...], prefix: str) -> None:
     """Check identity of the active transactions as well as the resulting invoice."""
     invoice = data["invoice"]
     tx = [t for t in data["transactions"] if not t.get("deleted") and t["status"] == "complete"]
-    if (invoice_balance(invoice) != (129 - sum(amounts)) * 100
+    if (invoice.get("deleted") or len({t["id"] for t in tx}) != len(tx)
+            or any(t["status"] == "pending" for t in data["transactions"])
+            or invoice_balance(invoice) != (129 - sum(amounts)) * 100
             or invoice["status"] != ("paid" if sum(amounts) == 129 else "issued")
             or sorted(t["amount"] for t in tx) != list(amounts)
             or any(t["type"] != "payment" or payment_method(t) != "Direct Deposit"
@@ -99,6 +102,50 @@ def verify(data: dict[str, Any], amounts: tuple[int, ...], prefix: str) -> None:
                         if g["transactionId"] == t["id"] for a in g["allocations"])
         if allocated != cents(t["amount"]):
             raise ValueError("Payment allocation mismatch")
+    summary = data["profile"]["fields"]["accountSummary"]["mapValue"]["fields"]
+    paid = sum(amounts)
+    for group, field, value in (
+        ("paymentSummary", "outstanding", 129 - paid),
+        ("paymentSummary", "paymentsReceived", paid),
+        ("creditSummary", "creditRemaining", 129 if paid == 129 else 0),
+    ):
+        if number(summary[group]["mapValue"]["fields"][field]) != value:
+            raise ValueError(f"Account mismatch: {field}")
+    active = [r["document"]["fields"] for r in data["credits"] if "document" in r
+              and not r["document"]["fields"]["deleted"]["booleanValue"]]
+    if [number(c["amount"]) for c in active] != ([129] if paid == 129 else []):
+        raise ValueError("Deposit credit mismatch")
+
+
+def number(field: dict[str, Any]) -> float:
+    """Decode both integer and decimal Firestore values."""
+    return float(field["integerValue"] if "integerValue" in field else field["doubleValue"])
+
+
+def trace_action(path: Path, step: str) -> str:
+    """Require the browser actions, frames and financial request/response pair."""
+    with zipfile.ZipFile(path) as trace:
+        events = [json.loads(line) for line in trace.read("trace.trace").splitlines()]
+        kinds = {e["type"] for e in events}
+        if not {"frame-snapshot", "screencast-frame"} <= kinds or not any(
+                e.get("method") == "click" for e in events):
+            raise ValueError("Missing browser actions or screen evidence")
+        calls = [json.loads(line)["snapshot"]
+                 for line in trace.read("trace.network").splitlines()]
+        writes = [r for r in calls if "http-accounting-" in r["request"]["url"]]
+        if step == "excess":
+            if writes:
+                raise ValueError("Unexpected request on overpayment")
+            return "blocked"
+        call, = writes
+        request = json.loads(trace.read(call["request"]["postData"]["_file"]))["data"]
+        response = json.loads(trace.read(call["response"]["content"]["_file"]))
+        action = "delete" if step.startswith("reverse") else "add"
+        if (call["response"]["status"] != 200 or not response["result"]["id"]
+                or request["transaction"]["amount"] != AMOUNTS[STEPS.index(step)]
+                or request["action"] != action):
+            raise ValueError("Unexpected accounting exchange")
+        return action
 
 
 async def record(resume: str | None = None) -> None:
@@ -106,8 +153,8 @@ async def record(resume: str | None = None) -> None:
     s = Settings(environment=Environment.STAGING)
     s.require_data_root()
     if (s.environment != Environment.STAGING or not s.owner_email or not s.owner_mobile
-            or not s.workspace_slug or Path(__file__).resolve().parents[1] in
-            s.data_dir.resolve().parents):
+            or not s.workspace_slug or any((p / ".git").exists()
+                                           for p in s.data_dir.resolve().parents)):
         raise ValueError("Expected configured staging outside the repository")
     if resume:
         datetime.strptime(resume, "%Y%m%d-%H%M%S")
@@ -140,6 +187,10 @@ async def record(resume: str | None = None) -> None:
                     if resume and path.exists():
                         state = path / "state"
                         if state.read_text() == "check":
+                            trace_action(path / "trace.zip", step)
+                            if step == "excess" and not json.loads(
+                                    (path / "browser.json").read_text())["disabled"]:
+                                raise ValueError("Overpayment guard not verified")
                             saved = await snapshot(api, fs, s, pid, iid)
                             verify(saved, EXPECTED[idx + 1], prefix)
                             (path / "verified.json").write_text(json.dumps(saved))
@@ -160,9 +211,26 @@ async def record(resume: str | None = None) -> None:
                         "note": f"{prefix} {amount}", "step": step, "amount": amount,
                         "balance": 129 - sum(EXPECTED[idx]), "trace": str(path / "trace.zip")})
                     (path / "browser.json").write_text(json.dumps(result))
+                    trace_action(path / "trace.zip", step)
+                    if step == "excess" and not result["disabled"]:
+                        raise ValueError("Overpayment accepted by form")
                     after = await snapshot(api, fs, s, pid, iid)
                     (path / "after.json").write_text(json.dumps(after))
-                    verify(after, EXPECTED[idx + 1], prefix)
+                    try:
+                        verify(after, EXPECTED[idx + 1], prefix)
+                    except ValueError:
+                        # The transaction can precede its allocations and account totals.
+                        for delay in (2, 5, 10):
+                            await asyncio.sleep(delay)
+                            saved = await snapshot(api, fs, s, pid, iid)
+                            try:
+                                verify(saved, EXPECTED[idx + 1], prefix)
+                            except ValueError:
+                                continue
+                            (path / "verified.json").write_text(json.dumps(saved))
+                            break
+                        else:
+                            raise
                     journal.write_text(transition(journal.read_text(), "verified"))
                     print(step, "verified", flush=True)
     finally:

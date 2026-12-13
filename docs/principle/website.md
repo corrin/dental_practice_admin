@@ -10,7 +10,7 @@ opens the invoice associated with a payment. Use the invoice ID on that payment 
 The public Angular routing modules (main.342dcd87d4dd6b9f.js, checked 13 December 2026)
 establish the invoice route. A link targeting an individual payment within it is unverified.
 
-## Finding elements
+## Deposit payment recordings
 
 In the staging account view, Create Invoice immediately persists an empty draft. Check
 the invoice list before repeating this action. The draft accepts items through the
@@ -20,7 +20,32 @@ On the staging recorder's Deposit invoice, Payment → Manual supports Direct De
 Description and Date Received. A partial payment allocated to the invoice and left
 credit remaining at zero. After the final payment the invoice showed zero due and the
 full deposit available as account credit. The transaction menu offers Amend, Delete
-and Amend Date. Reversal behaviour has not been verified.
+and Amend Date. Deleting the final payment removed the credit and restored the
+part-paid invoice. Deleting the first payment restored the full balance. The web
+client used the same accounting operation for add and delete. An overpayment left
+Submit disabled and sent no accounting request.
+
+On 13 December 2026 the first read after a partial payment returned a completed
+transaction while the invoice allocations and patient totals still reflected the
+prior state. The later invoice list and account summary agreed. Verify before
+continuing. Never send another payment to resolve an inconclusive response.
+
+Run `python -m scripts.record_payment_workflow --write` only for the owner-controlled
+staging recorder with one issued, unallocated $129 Deposit invoice. Each run saves
+private evidence in `ADMIN_DATA_ROOT/staging/payment-workflows/<run>`. Keep traces
+local because they can include authentication data. Use the local Playwright trace
+viewer on each step's `trace.zip`. The wire directories hold verification responses.
+The step folders hold the invoice, transactions, Firestore patient summary and credits
+before and after each action. An additional verified snapshot preserves delayed changes.
+
+After an interruption, inspect the original trace and checkpoint. Passing
+`--write --resume <run>` verifies attempted steps and performs only unattempted ones.
+If verification fails, investigate on the recorder before taking any further action.
+For offline checks, `python -m scripts.payment_fixture <run-folder>` validates the
+evidence and exports only the synthetic financial fields. Run
+`python -m pytest tests/test_payment_recording.py` against that fixture.
+
+## Finding elements
 
 **What:** elements carry no test IDs (`data-testid`, `data-automation-id`). Generated IDs
 such as `mat-input-42` change between visits.
