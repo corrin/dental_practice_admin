@@ -64,3 +64,6 @@ def test_staff_review_and_confirm_a_southern_cross_sum(
     expect(row).to_have_count(0)
     page.get_by_role("link", name="Reconciled").click()
     expect(row.get_by_role("listitem")).to_have_count(4)
+    expect(row.get_by_text("Sum", exact=True)).to_be_visible()
+    prior = (today - timedelta(days=1)).isoformat()
+    expect(row.get_by_role("listitem").filter(has_text=f"Recorded {prior}")).to_have_count(4)
