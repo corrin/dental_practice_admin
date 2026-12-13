@@ -7,6 +7,8 @@ staff still key payments into Principle as they do today.
 from __future__ import annotations
 
 import asyncio
+import re
+from collections import Counter
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -133,6 +135,7 @@ def open_items(store: Storage) -> tuple[list[dict[str, Any]], list[dict[str, Any
     claimed = {f"{t}:{i}" for t, i in store.claimed_payments()}
     payments = [
         {"key": key, "patient": _name(names, p["patientId"]), "method": payment_method(p),
+         "named": bool(names.get(p["patientId"], {}).get("name")),
          "day": akahu.nz_day(p["createdAt"]), "cents": cents(p["amount"])}
         for key, p in store.cached("payment").items() if key not in claimed]
     invoices = []
@@ -152,13 +155,44 @@ def _stale(stamp: str | None) -> bool:
     return stamp is None or datetime.now(UTC) - datetime.fromisoformat(stamp) > STALE
 
 
+def southern_cross_sums(deposits: list[dict[str, Any]], payments: list[dict[str, Any]]
+                        ) -> dict[str, list[dict[str, Any]]]:
+    """Principle has no remittance number to distinguish identical settlements."""
+    settlements = [d for d in deposits if re.search(
+        r"\bSouthern\s*Cross?\b", d["description"], re.IGNORECASE)]
+    counts = Counter((d["date"], d["amount_cents"]) for d in settlements)
+    suggestions = {}
+    for d in settlements:
+        if counts[d["date"], d["amount_cents"]] != 1:
+            continue
+        prior = (date.fromisoformat(d["date"]) - timedelta(days=1)).isoformat()
+        rows = [p for p in payments if p["day"] == prior
+                and p["method"].casefold() == "southern cross"]
+        if rows and all(p["named"] and p["cents"] > 0 for p in rows) and (
+                sum(p["cents"] for p in rows) == d["amount_cents"]):
+            suggestions[d["akahu_id"]] = rows
+    return suggestions
+
+
+def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
+                    payments: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Offer one-click confirmation only after a successful, current fetch."""
+    last = store.last_fetch()
+    if (not last or last[1] or _stale(store.bank_refreshed())
+            or _stale(store.cache_mark("payment"))):
+        return {}
+    return southern_cross_sums(deposits, payments)
+
+
 @router.get("", response_class=HTMLResponse)
 def page(request: Request, staff: CurrentStaff, configured: Configured, store: Store,
          tab: Literal["open", "matched", "excluded"] = "open") -> HTMLResponse:
     """Every deposit in one state: To reconcile, Reconciled or Excluded."""
     refreshed, read = store.bank_refreshed(), store.cache_mark("payment")
+    deposits = store.deposits(tab)
+    sums = suggestions_for(store, deposits, open_items(store)[0]) if tab == "open" else {}
     return render(request, "reconcile.html", staff, configured, store, tab=tab,
-                  deposits=store.deposits(tab), names=store.cached("patient"),
+                  deposits=deposits, sums=sums, names=store.cached("patient"),
                   refreshed=local_time(refreshed), bank_stale=_stale(refreshed),
                   principle_read=local_time(read), principle_stale=_stale(read),
                   last_fetch=store.last_fetch())
@@ -210,6 +244,7 @@ class Match(BaseModel):
     """Everything ticked on Find & Match."""
 
     items: list[Ticked]
+    sum_match: bool = False
 
 
 def audit(settings: Settings, event: str, **values: Any) -> None:
@@ -222,6 +257,11 @@ def match(akahu_id: str, body: Match, staff: CurrentStaff, configured: Configure
           store: Store) -> dict[str, str]:
     """Record what a deposit was for, checked against the cache rather than the browser."""
     payments, invoices = open_items(store)
+    if body.sum_match:
+        batch = suggestions_for(store, store.deposits("open"), payments).get(akahu_id)
+        if not batch or body.items != [
+                Ticked(payment=p["key"], cents=p["cents"]) for p in batch]:
+            raise HTTPException(409, "The suggested match changed. Reload and review it.")
     open_payments = {p["key"]: p for p in payments}
     owed = {i["key"]: i for i in invoices}
     rows = []
