@@ -135,6 +135,7 @@ def open_items(store: Storage) -> tuple[list[dict[str, Any]], list[dict[str, Any
     claimed = {f"{t}:{i}" for t, i in store.claimed_payments()}
     payments = [
         {"key": key, "patient": _name(names, p["patientId"]), "method": payment_method(p),
+         "patient_id": p["patientId"],
          "named": bool(names.get(p["patientId"], {}).get("name")),
          "day": akahu.nz_day(p["createdAt"]), "cents": cents(p["amount"])}
         for key, p in store.cached("payment").items() if key not in claimed]
@@ -191,6 +192,13 @@ def page(request: Request, staff: CurrentStaff, configured: Configured, store: S
     refreshed, read = store.bank_refreshed(), store.cache_mark("payment")
     deposits = store.deposits(tab)
     sums = suggestions_for(store, deposits, open_items(store)[0]) if tab == "open" else {}
+    if tab == "matched":
+        payments = store.cached("payment")
+        for deposit in deposits:
+            for match in deposit["matches"]:
+                key = f"{match['principle_transaction_id']}:{match['invoice_id']}"
+                if key in payments:
+                    match["recorded"] = akahu.nz_day(payments[key]["createdAt"])
     return render(request, "reconcile.html", staff, configured, store, tab=tab,
                   deposits=deposits, sums=sums, names=store.cached("patient"),
                   refreshed=local_time(refreshed), bank_stale=_stale(refreshed),
@@ -210,25 +218,43 @@ async def fetch_now(staff: CurrentStaff, configured: Configured) -> dict[str, li
 
 @router.get("/{akahu_id}", response_class=HTMLResponse)
 def find_and_match(request: Request, akahu_id: str, staff: CurrentStaff,
-                   configured: Configured, store: Store, q: str = "") -> HTMLResponse:
+                   configured: Configured, store: Store, q: str = "", recorded: str = "",
+                   amount: str = "", same: bool = False) -> HTMLResponse:
     """Xero's Find & Match: payments already in Principle first, then unpaid invoices."""
     deposit = store.deposit(akahu_id)
     if deposit is None:
         raise HTTPException(404)
     payments, invoices = open_items(store)
     banked = date.fromisoformat(deposit["date"])
+    if same:
+        recorded = deposit["date"]
+        amount = f"{deposit['amount_cents'] / 100:.2f}"
+    dates: dict[str, set[str]] = {}
+    for payment in payments:
+        if payment["cents"] == deposit["amount_cents"]:
+            dates.setdefault(payment["patient_id"], set()).add(payment["day"])
     search = q.strip().lower()
     if search:
         def found(row: dict[str, Any]) -> bool:
             text = " ".join(str(v) for v in row.values()) + f" {row['cents'] / 100:.2f}"
             return search in text.lower()
         payments, invoices = [p for p in payments if found(p)], [i for i in invoices if found(i)]
-    else:
+    if recorded:
+        payments = [p for p in payments if p["day"] == recorded]
+    if amount:
+        if not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,2})?", amount):
+            raise HTTPException(422, "Enter a payment amount in dollars and cents.")
+        requested = cents(float(amount))
+        payments = [p for p in payments if p["cents"] == requested]
+    if not (search or recorded or amount):
         payments = [p for p in payments
                     if abs(date.fromisoformat(p["day"]) - banked) <= NEAR]
     payments.sort(key=lambda p: (p["cents"] != deposit["amount_cents"],
                                  abs(date.fromisoformat(p["day"]) - banked), p["patient"]))
+    repeated = any(p["cents"] == deposit["amount_cents"] and len(dates[p["patient_id"]]) > 1
+                   for p in payments)
     return render(request, "reconcile_match.html", staff, configured, store, deposit=deposit,
+                  repeated=repeated, recorded=recorded, amount=amount,
                   payments=payments, invoices=invoices, q=q)
 
 
@@ -283,10 +309,12 @@ def match(akahu_id: str, body: Match, staff: CurrentStaff, configured: Configure
         else:
             raise HTTPException(422, "Tick a payment or an invoice.")
     try:
-        store.match_deposit(akahu_id, rows, staff.email)
+        store.match_deposit(akahu_id, rows, staff.email,
+                            method="sum" if body.sum_match else "manual")
     except MatchRefusedError as error:
         raise HTTPException(409, str(error)) from None
     audit(configured, "deposit_matched", akahu_id=akahu_id, staff=staff.email,
+          method="sum" if body.sum_match else "manual",
           matches=[asdict(row) for row in rows])
     return {"url": "/reconcile"}
 

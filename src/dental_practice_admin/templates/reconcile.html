@@ -53,11 +53,13 @@
       <input class="form-control form-control-sm d-inline-block w-auto" placeholder="Why it is not a patient payment" data-reason="{{ d.akahu_id }}">
       <button class="btn btn-sm btn-outline-secondary" data-exclude="{{ d.akahu_id }}">Exclude</button>
       {% elif tab == "matched" %}
-      <span class="tag">Manual</span>
+      {% if d.method %}<span class="tag">{{ d.method|capitalize }}</span>{% endif %}
       <ul class="mb-1">{% for m in d.matches %}
         <li>{{ names[m.patient_id].name if m.patient_id in names else m.patient_id }}:
           ${{ '{:,.2f}'.format(m.amount_cents / 100) }}
-          {% if m.principle_transaction_id %}payment already in Principle{% else %}invoice, to be keyed in Principle{% endif %}</li>
+          {% if m.principle_transaction_id %}payment already in Principle ·
+            {% if m.recorded %}Recorded {{ m.recorded }}{% else %}Payment date unavailable{% endif %}
+          {% else %}invoice, to be keyed in Principle{% endif %}</li>
       {% endfor %}</ul>
       <span class="quiet">{{ d.decided_by }}, {{ local_time(d.decided_at) }}</span>
       <button class="btn btn-sm btn-outline-secondary" data-reopen="{{ d.akahu_id }}" data-status="matched">Unreconcile</button>

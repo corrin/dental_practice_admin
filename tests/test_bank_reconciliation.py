@@ -245,12 +245,31 @@ def test_repeated_deposits_warn_on_the_date_and_show_which_week_was_matched(
     store.update_cache("payment", [("prior:lily-1", prior["patientId"], prior)], [], None)
     store.close()
     assert "Check the recorded date" in web.get(url + "?q=Lily").text
+    exact = web.get(url, params={"q": "Lily", "recorded": day, "amount": "185"}).text
+    assert 'data-payment="pay-lily:lily-1"' in exact
+    assert 'data-payment="prior:lily-1"' not in exact
+    assert "Check the recorded date" in exact
+    different = web.get(url, params={"recorded": day, "amount": "185.01"}).text
+    assert 'data-payment="pay-lily:lily-1"' not in different
     assert web.post(url + "/match", json={"items": [
         {"payment": "pay-lily:lily-1", "cents": 18500}]}).status_code == 200
     page = web.get("/reconcile?tab=matched").text
     assert ">Manual<" in page
     assert f"Recorded {day}" in page
     assert f"Recorded {akahu.nz_day(prior['createdAt'])}" not in page
+
+
+def test_legacy_match_keeps_its_payment_without_guessing_the_method(
+    web: TestClient, practice: Settings,
+) -> None:
+    assert web.post("/reconcile/trans_fake_transfer/match", json={"items": [
+        {"payment": "pay-lily:lily-1", "cents": 18500}]}).status_code == 200
+    store = Storage(practice.database_path)
+    store.db.execute("ALTER TABLE bank_deposits DROP COLUMN method")
+    store.close()
+    page = web.get("/reconcile?tab=matched").text
+    assert "Lily Fake" in page and "Recorded " in page
+    assert ">Manual<" not in page and ">Sum<" not in page
 
 
 # Each adds up to its deposit, so only the check named is left to refuse it.

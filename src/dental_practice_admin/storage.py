@@ -20,7 +20,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic.dataclasses import dataclass
 
@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS bank_deposits (
     code         TEXT,
     reference    TEXT,
     status       TEXT NOT NULL,
+    method       TEXT,
     decided_by   TEXT,
     decided_at   TEXT,
     note         TEXT
@@ -183,6 +184,10 @@ class Storage:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA busy_timeout=15000")
         self.db.executescript(SCHEMA)
+        with self._write() as db:
+            if not db.execute("SELECT 1 FROM pragma_table_info('bank_deposits')"
+                              " WHERE name = 'method'").fetchone():
+                db.execute("ALTER TABLE bank_deposits ADD COLUMN method TEXT")
 
     def close(self) -> None:
         self.db.close()
@@ -402,7 +407,8 @@ class Storage:
             "SELECT principle_transaction_id, invoice_id FROM bank_matches"
             " WHERE principle_transaction_id IS NOT NULL")}
 
-    def match_deposit(self, akahu_id: str, matches: list[MatchRow], staff: str) -> None:
+    def match_deposit(self, akahu_id: str, matches: list[MatchRow], staff: str, *,
+                      method: Literal["manual", "sum"] = "manual") -> None:
         """Mark an open deposit matched to rows that add up to it exactly.
 
         Checked inside the write, so two people matching at once cannot both succeed. The
@@ -425,7 +431,8 @@ class Storage:
             except sqlite3.IntegrityError:
                 raise MatchRefusedError("a payment is already matched to a deposit") from None
             db.execute("UPDATE bank_deposits SET status = 'matched', decided_by = ?,"
-                       " decided_at = ? WHERE akahu_id = ?", (staff, now(), akahu_id))
+                       " decided_at = ?, method = ? WHERE akahu_id = ?",
+                       (staff, now(), method, akahu_id))
 
     def exclude_deposit(self, akahu_id: str, reason: str, staff: str) -> None:
         """Set an open deposit aside as not a patient payment, saying why."""
@@ -444,7 +451,7 @@ class Storage:
         with self._write() as db:
             changed = db.execute(
                 "UPDATE bank_deposits SET status = 'open', note = NULL, decided_by = NULL,"
-                " decided_at = NULL WHERE akahu_id = ? AND status = ?",
+                " decided_at = NULL, method = NULL WHERE akahu_id = ? AND status = ?",
                 (akahu_id, status)).rowcount
             if changed != 1:
                 raise MatchRefusedError(f"the deposit is no longer {status}")
