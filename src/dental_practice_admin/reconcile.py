@@ -309,11 +309,20 @@ def transfer_review(store: Storage, deposits: list[dict[str, Any]], payments: li
         if len(old["matches"]) == 1 and old["reference"]:
             history.setdefault(bank_fields(old), set()).add(old["matches"][0]["patient_id"])
     names = store.cached("patient")
+    bank_names: dict[str, set[str]] = {}
+    initials: dict[str, set[str]] = {}
+    for pid, person in names.items():
+        parts = (person.get("name") or "").casefold().split()
+        if len(parts) == 2:
+            first, last = parts
+            for form in (first + last, f"{last} {first}"):
+                bank_names.setdefault(form, set()).add(pid)
+            initials.setdefault(f"{first} {last[0]}", set()).add(pid)
     direct = [p for p in payments if p["named"] and p["method"].casefold() == "direct deposit"]
     candidates = []
     for d in deposits:
         if card_day(d) or not d["description"].casefold().startswith(
-                ("direct credit", "automatic payment")):
+                ("direct credit", "automatic payment", "bill payment")):
             continue
         fields = bank_fields(d)
         if fields[0] == "acc claims":
@@ -322,7 +331,14 @@ def transfer_review(store: Storage, deposits: list[dict[str, Any]], payments: li
         joined = " ".join(filter(None, fields))
         full_names = {pid for pid, p in names.items() if len((p.get("name") or "").split()) >= 2
                       and p["name"].casefold() in (*fields, joined)}
-        people = known | full_names
+        # A repeated full name can occupy all three fields. A different reference
+        # must stay in the comparison, even when the payer's name matches.
+        whole = fields[0] if fields[0] == fields[1] == fields[2] else joined
+        alternate = bank_names.get(whole, set())
+        partial = initials.get(fields[0], set()) if (
+            d["description"].casefold().startswith("bill payment") and not any(fields[1:])
+        ) else set()
+        people = known | full_names | alternate | partial
         if len(people) != 1:
             if people:
                 d["review"] = "Bank details point to different patients. Check the reference."
@@ -330,7 +346,7 @@ def transfer_review(store: Storage, deposits: list[dict[str, Any]], payments: li
         patient = next(iter(people))
         ordinal = re.fullmatch(r"(\d+)(?:st|nd|rd|th)", fields[1])
         remaining = re.fullmatch(r"\$?(\d+(?:\.\d{1,2})?)\s+remain(?:ing)?", fields[2])
-        if not known:
+        if not (known or alternate or partial):
             name = names[patient]["name"].casefold()
             if name != joined and (
                     (fields[2] and fields[2] != name and not remaining)
@@ -338,8 +354,13 @@ def transfer_review(store: Storage, deposits: list[dict[str, Any]], payments: li
                 d["review"] = "Check the reference and code before using the payer's name."
                 continue
         d["review_patient"] = patient
-        rows = [p for p in direct if p["patient_id"] == patient and p["day"] == d["date"]
-                and p["cents"] == d["amount_cents"]]
+        same = [p for p in direct if p["day"] == d["date"] and p["cents"] == d["amount_cents"]]
+        rows = [p for p in same if p["patient_id"] == patient]
+        if partial and (not rows or sum(
+                p["day"] == d["date"] and p["cents"] == d["amount_cents"]
+                and p["method"].casefold() == "direct deposit" for p in payments) != 1):
+            d["review"] = "Check the surname. The first name and initial alone are inconclusive."
+            continue
         if not rows:
             if patient in names:
                 source = "Previously matched to" if known else "Bank name matches"
@@ -352,6 +373,8 @@ def transfer_review(store: Storage, deposits: list[dict[str, Any]], payments: li
             continue
         row = rows[0]
         reason = "Previous bank details" if known else "Full name"
+        if partial:
+            reason = "First name and surname initial"
         d["review"] = f"{reason}, date and amount agree."
         if ordinal:
             count = sum(payment_method(p).casefold() == "direct deposit" and
