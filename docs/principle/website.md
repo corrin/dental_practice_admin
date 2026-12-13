@@ -3,6 +3,13 @@
 An Angular app using Angular Material: staging at `staging.principle.dental`, production at
 `app.principle.dental`. Automatic login lives in `browser_login.js`; workspace identity is environment-scoped configuration.
 
+## Links from bank reconciliation
+
+The workspace route /{workspace}/patients/{patientId}/account/invoices/{invoiceId}
+opens the invoice associated with a payment. Use the invoice ID on that payment allocation.
+The public Angular routing modules (main.342dcd87d4dd6b9f.js, checked 13 December 2026)
+establish the invoice route. A link targeting an individual payment within it is unverified.
+
 ## Finding elements
 
 **What:** elements carry no test IDs (`data-testid`, `data-automation-id`). Generated IDs
