@@ -16,6 +16,12 @@ In the staging account view, Create Invoice immediately persists an empty draft.
 the invoice list before repeating this action. The draft accepts items through the
 Add a Line Item combobox. Verified on the recorder patient on 13 December 2026.
 
+On the staging recorder's Deposit invoice, Payment → Manual supports Direct Deposit,
+Description and Date Received. A partial payment allocated to the invoice and left
+credit remaining at zero. After the final payment the invoice showed zero due and the
+full deposit available as account credit. The transaction menu offers Amend, Delete
+and Amend Date. Reversal behaviour has not been verified.
+
 **What:** elements carry no test IDs (`data-testid`, `data-automation-id`). Generated IDs
 such as `mat-input-42` change between visits.
 **Use instead:**

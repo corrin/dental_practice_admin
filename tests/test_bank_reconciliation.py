@@ -47,10 +47,11 @@ async def test_statement_has_every_deposit_and_no_payments_out(bank_settings: Se
 
 
 async def test_statement_starts_at_the_day_asked_for(bank_settings: Settings) -> None:
-    bank = FakeAkahu([transaction("old", 20, 10.0, "OLD"), transaction("new", 2, 20.0, "NEW")])
+    bank = FakeAkahu([transaction("old", 15, 10.0, "OLD"),
+                      transaction("first", 14, 10.0, "FIRST"), transaction("new", 2, 20.0, "NEW")])
     found = await akahu.statement(bank_settings, date.today() - timedelta(days=14),
                                   transport(bank))
-    assert [d.akahu_id for d in found.deposits] == ["new"]
+    assert [d.akahu_id for d in found.deposits] == ["first", "new"]
 
 
 async def test_more_than_one_active_account_is_refused(bank_settings: Settings) -> None:
