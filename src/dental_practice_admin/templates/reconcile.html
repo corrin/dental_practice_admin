@@ -34,6 +34,21 @@
     </td>
     <td>
       {% if tab == "open" %}
+      {% set batch = sums.get(d.akahu_id) %}
+      {% if batch %}
+      <div class="mb-2">
+        <button class="btn btn-primary btn-sm" data-sum="{{ d.akahu_id }}"
+                data-payments='{{ batch|tojson }}'>OK</button>
+        <strong>Southern Cross</strong> &middot; {{ batch[0].day }}
+        &middot; ${{ '{:,.2f}'.format(d.amount_cents / 100) }} matches exactly
+        <details>
+          <summary>Review {{ batch|length }} payment{{ 's' if batch|length != 1 }}</summary>
+          <ul class="mb-1">{% for p in batch %}
+            <li>{{ p.patient }} &middot; ${{ '{:,.2f}'.format(p.cents / 100) }}</li>
+          {% endfor %}</ul>
+        </details>
+      </div>
+      {% endif %}
       <a class="btn btn-sm btn-outline-primary" href="/reconcile/{{ d.akahu_id }}">Find &amp; Match</a>
       <input class="form-control form-control-sm d-inline-block w-auto" placeholder="Why it is not a patient payment" data-reason="{{ d.akahu_id }}">
       <button class="btn btn-sm btn-outline-secondary" data-exclude="{{ d.akahu_id }}">Exclude</button>
@@ -77,6 +92,11 @@ el('fetch').onclick = () => {
     el('fetch-progress').hidden = true;
   });
 };
+document.querySelectorAll('[data-sum]').forEach(button => button.onclick = () => {
+  button.disabled = true;
+  const items = JSON.parse(button.dataset.payments).map(p => ({payment: p.key, cents: p.cents}));
+  act(`/reconcile/${button.dataset.sum}/match`, {sum_match: true, items});
+});
 document.querySelectorAll('[data-exclude]').forEach(button => button.onclick = () =>
   act(`/reconcile/${button.dataset.exclude}/exclude`,
       {reason: document.querySelector(`[data-reason="${button.dataset.exclude}"]`).value}));

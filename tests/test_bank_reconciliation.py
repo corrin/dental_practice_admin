@@ -298,6 +298,8 @@ def test_southern_cross_needs_the_whole_previous_day(web: TestClient, practice: 
     add("wrong-method", 20, method="Cash")
     assert "data-sum=" not in web.get("/reconcile").text
     add("d", 20)
+    assert "data-sum=" not in web.get("/reconcile").text
+    store.update_cache("patient", [("fake", "fake", {"name": "Example Fake"})], [], None)
     page = web.get("/reconcile").text
     assert "4 payments" in page and "data-sum=" in page
     assert "wrong-day" not in page and "wrong-method" not in page
