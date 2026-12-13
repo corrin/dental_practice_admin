@@ -412,6 +412,7 @@ The first run of the install script writes `C:\Program Files\DentalPracticeAdmin
 | `AKAHU_APP_TOKEN`, `AKAHU_USER_TOKEN` | my.akahu.nz/developers: create a personal app and connect the practice's account; it shows both tokens. |
 | `ADMIN_HEALTHCHECKS_PING_URL` | healthchecks.io (the free plan is enough): create a project, then in its Settings copy the ping key. The setting is `https://hc-ping.com/<ping key>`. Each scheduled task and the launcher create their own check on first report, with a one-day period and an hour's grace. It emails you when a run fails or a check stops reporting. To hear sooner about checks that report more often, such as `launcher` every 5 minutes, shorten their period in its dashboard. Delete a task's check when you remove its schedule, or it keeps reporting it missing. |
 | `ADMIN_GOOGLE_MAPS_API_KEY` | Google Cloud console: enable the Geocoding API and create an API key. |
+| `ADMIN_GOOGLE_CONTACTS_USER` | Optional. The phone's Workspace email. Follow [caller ID setup](docs/caller-id.md) before enabling. |
 | `ADMIN_TASK_REPOSITORY` | `owner/repository`, the private task repository. |
 | `ADMIN_GITHUB_TOKEN` | GitHub, Settings, Developer settings, fine-grained token for that repository with read and write on Contents and Pull requests. |
 | `ADMIN_OWNER_MOBILE`, `ADMIN_OWNER_EMAIL` | Your own mobile in international form (`+6421...`) and email. The recorder's staging test patient carries them, so the texts and emails it causes reach you and no patient. |

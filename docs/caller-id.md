@@ -22,15 +22,20 @@ numbers, renames contacts whose patients changed, and deletes contacts whose num
 ## Access to Google
 
 A service account with domain-wide delegation acts as the phone's Workspace account with the scope
-`https://www.googleapis.com/auth/contacts`. Nobody signs in and nothing expires. Setup:
+`https://www.googleapis.com/auth/contacts`. This grant permits acting for any user in the domain.
+The task uses only the configured mailbox. Protect the key accordingly.
 
 1. In the practice's Google Cloud project (inside its Workspace organisation), the People API is
    enabled and the service account has a JSON key.
 2. In the Workspace admin console, Security > API controls > Domain-wide delegation lists the
    service account's client ID with that scope. Editing an existing entry keeps its other scopes;
    adding a new entry for the same client ID replaces them.
-3. `install_server.ps1` puts the key where the service reads it; the settings are in
-   `deploy/production.env.example`.
+3. Set `ADMIN_GOOGLE_CONTACTS_USER` to the phone's Workspace email. Run
+   `scripts/install_server.ps1` with `-ContactsKey` pointing to the downloaded JSON outside
+   the checkout. Upgrades reuse `ADMIN_DATA_ROOT\secrets\google-contacts.json`.
+4. Preview with `{}` before scheduling with `{"apply": true}`. Review skipped numbers.
+   A group is an organisational label. Other apps allowed to read the account's contacts
+   may also see these names and numbers.
 
 ## Not yet measured
 

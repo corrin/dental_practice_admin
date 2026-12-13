@@ -3,8 +3,9 @@
 # Third-party libraries install only when they changed. Safe to re-run, including after a failure;
 # it stops at the first error and says what it needs. -Ref <commit> installs that commit instead
 # of main, for example to roll back.
-param([string]$Ref = 'origin/main')
+param([string]$Ref = 'origin/main', [string]$ContactsKey)
 $ErrorActionPreference = 'Stop'
+if ($ContactsKey) { $ContactsKey = (Resolve-Path -LiteralPath $ContactsKey).Path }
 # The exit code decides: Windows PowerShell 5.1 turns a tool's stderr notice into an error when
 # output is redirected.
 function Run { $ErrorActionPreference = 'Continue'; & $args[0] @($args | Select-Object -Skip 1); if ($LASTEXITCODE) { throw "failed (exit $LASTEXITCODE): $args" } }
@@ -82,6 +83,21 @@ if (-not $adminHost) { throw "Add ADMIN_HOST=<the public hostname> to $root\.env
 # Checked before upgrading: the launcher refuses automatic runs without it.
 if (-not (Select-String -Path .env -Pattern '^ADMIN_HEALTHCHECKS_PING_URL="?https://' -Quiet)) { throw "Add ADMIN_HEALTHCHECKS_PING_URL=https://hc-ping.com/<ping key> to $root\.env (deploy\production.env.example says more), then run this again." }
 Run icacls .env /inheritance:r /grant:r 'SYSTEM:F' 'Administrators:F' "$($account):R"
+
+if ($ContactsKey -or (Select-String -Path .env -Pattern '^ADMIN_GOOGLE_CONTACTS_USER=[^"\s]' -Quiet)) {
+    $secrets = 'C:\ProgramData\DentalPracticeAdmin\secrets'
+    $target = Join-Path $secrets 'google-contacts.json'
+    if ($ContactsKey) {
+        $key = Get-Content -LiteralPath $ContactsKey -Raw | ConvertFrom-Json
+        if ($key.type -ne 'service_account' -or !$key.private_key -or !$key.client_email) {
+            throw 'ContactsKey must be a Google service account JSON key.'
+        }
+        New-Item -ItemType Directory -Force $secrets | Out-Null
+        Run icacls $secrets /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' "$($account):(OI)(CI)RX"
+        [IO.File]::Copy($ContactsKey, $target, $false)
+    }
+    if (!(Test-Path -LiteralPath $target -PathType Leaf)) { throw 'Supply -ContactsKey <path to service account JSON> for caller ID.' }
+}
 
 # Stopping the app ends any run mid-write: pause the launcher, and refuse while a run is in progress.
 $launcher = Get-ScheduledTask -TaskPath '\Dental Practice Admin\' -TaskName 'Task runner' -ErrorAction SilentlyContinue

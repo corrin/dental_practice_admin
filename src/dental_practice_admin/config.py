@@ -139,6 +139,7 @@ class Settings(BaseSettings):
     # Looks up patient addresses with Google's Geocoding API, which the key needs enabled, for the
     # contact-details clean-up. Only the address string is sent to Google.
     google_maps_api_key: SecretStr = SecretStr("")
+    google_contacts_user: str = ""
 
     # The owner's own mobile in international form (+6421...), and email. The recorder's
     # staging patient carries them, so a text or email its writes cause reaches the owner and
