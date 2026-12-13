@@ -27,6 +27,11 @@ def test_staff_match_a_transfer_to_the_payment_already_in_principle(
     rows.filter(has_text="FAKE PAYER SMITH").get_by_role("link", name="Find & Match").click()
     ok = page.get_by_test_id("match-ok")
     expect(ok).to_be_disabled()
+    page.get_by_role("button", name="Same date and amount").click()
+    expect(page.get_by_label("Recorded date")).to_have_value(
+        page.get_by_test_id("deposit").locator("td").first.inner_text())
+    expect(page.get_by_label("Payment amount")).to_have_value("185.00")
+    page.get_by_role("link", name="Clear filters").click()
     page.get_by_role("checkbox", name="Match Lily Fake").check()
     expect(ok).to_be_enabled()
     ok.click()
@@ -64,3 +69,6 @@ def test_staff_review_and_confirm_a_southern_cross_sum(
     expect(row).to_have_count(0)
     page.get_by_role("link", name="Reconciled").click()
     expect(row.get_by_role("listitem")).to_have_count(4)
+    expect(row.get_by_text("Sum", exact=True)).to_be_visible()
+    prior = (today - timedelta(days=1)).isoformat()
+    expect(row.get_by_role("listitem").filter(has_text=f"Recorded {prior}")).to_have_count(4)
