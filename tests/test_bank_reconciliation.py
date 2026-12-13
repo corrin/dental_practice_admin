@@ -275,3 +275,41 @@ def test_undoing_a_match_keeps_who_made_it_in_the_audit(
         practice.data_dir / "audits" / "bank-reconciliation.jsonl").read_text().splitlines()]
     assert [e["event"] for e in events] == ["deposit_matched", "deposit_reopened"]
     assert events[1]["undone"]["decided_by"] == events[0]["staff"]
+
+
+def test_southern_cross_needs_the_whole_previous_day(web: TestClient, practice: Settings) -> None:
+    store = Storage(practice.database_path)
+    today = datetime.now(akahu.NZ).date()
+    prior = (today - timedelta(days=1)).isoformat()
+    stamp = datetime.now(UTC).isoformat()
+    store.record_deposits([akahu.Deposit("sx", today.isoformat(), 12500,
+                           "Direct Credit SouthernCros FAKE", None, None, "FAKE")], stamp)
+
+    def add(key: str, amount: int, day: str = prior, method: str = "Southern Cross") -> None:
+        payment = {"id": key, "invoiceId": key, "patientId": "fake", "amount": amount,
+                   "createdAt": day + "T12:00:00+12:00",
+                   "extendedData": {"transactionType": {"name": method}}}
+        store.update_cache("payment", [(f"{key}:{key}", "fake", payment)], [], stamp)
+
+    add("a", 40)
+    add("b", 40)
+    add("c", 25)
+    add("wrong-day", 20, today.isoformat())
+    add("wrong-method", 20, method="Cash")
+    assert "data-sum=" not in web.get("/reconcile").text
+    add("d", 20)
+    page = web.get("/reconcile").text
+    assert "4 payments" in page and "data-sum=" in page
+    assert "wrong-day" not in page and "wrong-method" not in page
+    body = {"sum_match": True, "items": [
+        {"payment": f"{key}:{key}", "cents": amount}
+        for key, amount in zip("abcd", [4000, 4000, 2500, 2000], strict=True)]}
+    add("extra", 1)
+    assert "data-sum=" not in web.get("/reconcile").text
+    assert web.post("/reconcile/sx/match", json=body).status_code == 409
+    store.update_cache("payment", [], ["extra:extra"], stamp)
+    assert web.post("/reconcile/sx/match", json=body).status_code == 200
+    assert store.claimed_payments() == {(k, k) for k in "abcd"}
+    assert web.post("/reconcile/sx/reopen", json={"status": "matched"}).status_code == 200
+    assert "data-sum=" in web.get("/reconcile").text
+    store.close()
