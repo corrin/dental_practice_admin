@@ -52,7 +52,16 @@ def test_reconcile_lists_only_open_work_and_reconciled_holds_the_rest(
         done = web.get("/reconcile?tab=reconciled").text
         assert done.count('data-automation-id="deposit-row"') == 2
         assert "Casey Fake" in done and "Not a patient payment: not patient" in done
-        assert web.get("/reconcile?tab=bank").status_code == 422
+        bank = web.get("/reconcile?tab=bank").text
+        assert bank.count('data-automation-id="deposit-row"') == 3
+        assert 'href="/reconcile#deposit-waiting">To reconcile' in bank
+        assert 'href="/reconcile?tab=reconciled#deposit-linked">Reconciled' in bank
+        assert 'href="/reconcile?tab=reconciled#deposit-ignored">Not a patient payment' in bank
+        receipt(db, "cash", "Cash", "2026-12-03", 2000, patient="two")
+        books = web.get("/reconcile?tab=transactions").text
+        assert books.count("<tr data-filter-row>") == 2
+        assert 'href="/reconcile?tab=reconciled#deposit-linked">3 Dec' in books
+        assert "Sam Fake" in books and "Not in a bank deposit" in books
 
 
 def test_each_batch_payment_links_to_its_own_invoice(db: Storage, tmp_path: Path) -> None:

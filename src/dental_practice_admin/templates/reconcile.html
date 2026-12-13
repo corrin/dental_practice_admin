@@ -41,7 +41,9 @@
 <p class="text-danger" id="status" role="alert"></p>
 <ul class="nav nav-tabs mb-3">
   <li class="nav-item"><a class="nav-link {% if tab == 'open' %}active{% endif %}" href="/reconcile">Reconcile ({{ pending }})</a></li>
-  <li class="nav-item"><a class="nav-link {% if tab == 'reconciled' %}active{% endif %}" href="/reconcile?tab=reconciled">Reconciled</a></li>
+  {% for key, label in [("reconciled", "Reconciled"), ("bank", "Bank statements"), ("transactions", "Account transactions")] %}
+  <li class="nav-item"><a class="nav-link {% if tab == key %}active{% endif %}" href="/reconcile?tab={{ key }}">{{ label }}</a></li>
+  {% endfor %}
 </ul>
 
 {% if tab == 'open' %}
@@ -99,7 +101,38 @@
 <label class="my-2">Search by name, date, amount or reference
   <input type="search" class="form-control" id="filter-rows">
 </label>
-{% if not deposits %}
+{% if tab == 'bank' %}
+<p>Every deposit into the bank account, and what it is now.</p>
+<table data-automation-id="deposit-list">
+  <thead><tr><th style="width:9%">Date</th><th style="width:11%" class="text-end">Amount</th><th style="width:25%">From the bank</th><th>Status</th></tr></thead>
+  <tbody>
+  {% for d in deposits %}
+  <tr data-automation-id="deposit-row" id="deposit-{{ d.akahu_id }}" data-filter-row>
+    {{ bank(d) }}
+    <td>{% if d.status == "open" %}<a href="/reconcile#deposit-{{ d.akahu_id }}">To reconcile</a>
+      {% elif d.status == "matched" %}<a href="/reconcile?tab=reconciled#deposit-{{ d.akahu_id }}">Reconciled</a>
+      {% else %}<a href="/reconcile?tab=reconciled#deposit-{{ d.akahu_id }}">Not a patient payment</a>{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="4">No deposits fetched.</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% elif tab == 'transactions' %}
+<p>Every completed payment in Principle, and the bank deposit it arrived in. Each invoice it pays has its own row.</p>
+<table>
+  <thead><tr><th style="width:9%">Recorded</th><th>Patient</th><th>Method</th><th class="text-end">Amount</th><th>Bank deposit</th></tr></thead>
+  <tbody>
+  {% for p in transactions %}
+  <tr data-filter-row>
+    <td class="mono">{{ short_day(p.day) }}</td>
+    <td>{% call invoice(p.patient_id, p.invoice_id) %}{{ p.patient }}{% endcall %}</td>
+    <td>{{ p.method }}</td>
+    <td class="mono amount">${{ '{:,.2f}'.format(p.cents / 100) }}</td>
+    <td>{% if p.bank %}<a href="/reconcile?tab=reconciled#deposit-{{ p.bank.akahu_id }}">{{ short_day(p.bank.date) }} · {{ p.bank.description }}</a>{% else %}Not in a bank deposit{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="5">No payments fetched.</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% elif not deposits %}
 <p class="quiet mt-3" data-automation-id="no-deposits">Nothing reconciled yet.</p>
 {% else %}
 <table data-automation-id="deposit-list">

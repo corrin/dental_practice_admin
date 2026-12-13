@@ -574,11 +574,24 @@ def todo(d: dict[str, Any], sums: dict[str, list[dict[str, Any]]],
 
 @router.get("", response_class=HTMLResponse)
 def page(request: Request, staff: CurrentStaff, configured: Configured, store: Store,
-         tab: Literal["open", "reconciled"] = "open") -> HTMLResponse:
-    """The deposits that still need a person, or the ones already dealt with."""
+         tab: Literal["open", "reconciled", "bank", "transactions"] = "open") -> HTMLResponse:
+    """Open work, past decisions, every bank deposit, or every Principle payment."""
     refreshed, read = store.bank_refreshed(), store.cache_mark("payment")
     pending = store.deposits("open")
-    if tab == "open":
+    transactions: list[dict[str, Any]] = []
+    if tab == "bank":
+        deposits = pending + store.deposits("matched") + store.deposits("excluded")
+        deposits.sort(key=lambda d: (d["date"], d["akahu_id"]), reverse=True)
+    elif tab == "transactions":
+        deposits = []
+        linked = {f"{m['principle_transaction_id']}:{m['invoice_id']}": d
+                  for d in store.deposits("matched") for m in d["matches"]
+                  if m["principle_transaction_id"]}
+        transactions, _ = open_items(store, include_claimed=True)
+        for p in transactions:
+            p["bank"] = linked.get(p["key"])
+        transactions.sort(key=lambda p: p["day"], reverse=True)
+    elif tab == "open":
         deposits = sorted(pending, key=lambda d: (d["date"], d["akahu_id"]))
         sums = suggestions_for(store, deposits, open_items(store)[0])
         held = holds(store, deposits, sums)
@@ -598,6 +611,7 @@ def page(request: Request, staff: CurrentStaff, configured: Configured, store: S
                     if re.fullmatch(r"[a-z0-9-]+", slug) else None)
     return render(request, "reconcile.html", staff, configured, store, tab=tab,
                   patients_url=patients_url, pending=len(pending), deposits=deposits,
+                  transactions=transactions,
                   names=store.cached("patient"), short_day=short_day,
                   refreshed=local_time(refreshed), bank_stale=_stale(refreshed),
                   principle_read=local_time(read), principle_stale=_stale(read),

@@ -261,13 +261,16 @@ Principle"** until someone ticks it done. This gap is also listed in
 ### Page layout (`/reconcile`, Jinja, minimal JS)
 - Header: when the bank and Principle were last checked, in red when out of date, and
   **Check again**.
-- Two tabs:
+- Four tabs, as in Xero:
   - **Reconcile** is the todo list: only deposits that still need a person, oldest first,
     in one layout. Each row says what to do in one sentence and has the button that does it:
     **OK** for an exact match held back for a stated reason, **Done** after fixing Principle
     (it checks again), or **Find & Match**. **Not a patient payment** asks why.
   - **Reconciled** holds past work: matches with their method and who made them, and
     exclusions with their reason, each with Unreconcile or Undo.
+  - **Bank statements** lists every deposit with its status, linked to where it is.
+  - **Account transactions** lists every completed Principle payment with the deposit it
+    arrived in, or "Not in a bank deposit" for money Principle expects the bank to show.
 - An exact match with nothing holding it back reconciles itself on Check again, so the todo
   list never asks for a bare OK. Held back: a deposit staff unreconciled, a card day with
   another deposit or a $0.00, deleted or already matched payment, and a transfer matched only
