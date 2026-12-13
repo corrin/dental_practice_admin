@@ -107,19 +107,18 @@ possible, and keep it there.
 - Commit and push the plan, or the first change, as soon as it exists. Open a draft pull request
   then.
 - Commit and push after every step that works. Never end a turn with unpushed commits.
-- Waiting for GitHub CI is optional while other work can proceed. Run focused tests locally
-  as you develop. Run the required local release checks in parallel with CI and continue
-  independent work, including documentation and verification. Use auto-merge when ready.
-  Required checks still gate the merge. Fix failures and confirm the merge before reporting done.
+- Run focused tests locally as you develop. Run required release checks in parallel with
+  GitHub CI. Continue independent work while checks run.
 - Commit everything in the working tree. Don't stash, cherry-pick, rebase, or switch branches
   over uncommitted work, and don't pick files selectively.
 - The description follows [`.github/pull_request_template.md`](.github/pull_request_template.md)
   ([ADR 0008](docs/adr/0008-every-change-proves-itself.md)). `gh pr create --body-file` skips
   GitHub's template, so start the file from it.
-- Mark the pull request ready only when its "Not yet passing" section is empty.
-- When the work is done, mark the pull request ready and run `gh pr merge --auto --merge`. It
-  merges once `hermetic` passes, and GitHub then deletes the branch. Verify the merge to `main`
-  and complete the operational checks above.
+- This is a single-developer project. As soon as the work is ready and "Not yet passing"
+  is empty, mark the PR ready and run `gh pr merge --auto --merge` without waiting for
+  separate review or asking the owner to merge. Respect explicit hold requests.
+  Required checks still gate the merge. Fix failures, confirm the merge to `main` and
+  complete the operational checks above.
 - After it merges, remove the worktree and local branch. GitHub deletes only its own copy.
   `uv run python -m scripts.merged_leftovers` lists local branches and worktrees whose work is
   already in `main`.
