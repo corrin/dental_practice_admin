@@ -22,7 +22,7 @@ from dental_practice_admin import akahu
 from dental_practice_admin.app import local_time, render, storage
 from dental_practice_admin.audit import Audit
 from dental_practice_admin.auth import CurrentStaff
-from dental_practice_admin.config import Settings, current_settings
+from dental_practice_admin.config import PRINCIPLE_WEB_URLS, Settings, current_settings
 from dental_practice_admin.principle import CallError, PrincipleClient, PrincipleError
 from dental_practice_admin.storage import MatchRefusedError, MatchRow, Storage
 
@@ -137,21 +137,27 @@ def payment_method(payment: dict[str, Any]) -> str:
     return str(kind["name"]) if kind else str(payment["provider"])
 
 
+def invoice_balance(invoice: dict[str, Any]) -> int:
+    """Outstanding cents after all transaction allocations."""
+    paid = sum(a["allocatedAmount"] for t in invoice["transactionAllocations"]
+               for a in t["allocations"])
+    return cents(invoice["total"] - paid)
+
+
 def open_items(store: Storage) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Payments no deposit covers yet, and unpaid invoices with what is still owed."""
     names = store.cached("patient")
     claimed = {f"{t}:{i}" for t, i in store.claimed_payments()}
     payments = [
-        {"key": key, "patient": _name(names, p["patientId"]), "method": payment_method(p),
+        {"key": key, "invoice_id": p["invoiceId"],
+         "patient": _name(names, p["patientId"]), "method": payment_method(p),
          "patient_id": p["patientId"],
          "named": bool(names.get(p["patientId"], {}).get("name")),
          "day": akahu.nz_day(p["createdAt"]), "cents": cents(p["amount"])}
         for key, p in store.cached("payment").items() if key not in claimed]
     invoices = []
     for invoice in store.cached("invoice").values():
-        paid = sum(a["allocatedAmount"] for t in invoice["transactionAllocations"]
-                   for a in t["allocations"])
-        owed = cents(invoice["total"] - paid)
+        owed = invoice_balance(invoice)
         if owed > 0:
             invoices.append({"key": invoice["id"], "patient_id": invoice["patientId"],
                              "patient": _name(names, invoice["patientId"]),
@@ -214,17 +220,14 @@ def card_day(d: dict[str, Any]) -> tuple[str, str] | None:
     return "Smartpay", trading.isoformat()
 
 
-def copay_evidence(store: Storage, day: str, channel: str, difference: int
+def copay_evidence(invoices: list[dict[str, Any]], by_invoice: dict[str, list[dict[str, Any]]],
+                   day: str, channel: str, difference: int
                    ) -> dict[str, Any] | None:
     """Explain a gap for review. A zero-dollar entry cannot settle an invoice."""
-    if difference <= 0 or _stale(store.cache_mark("invoice")):
+    if difference <= 0:
         return None
-    # The insurer payment can already belong to a reconciled settlement.
-    by_invoice: dict[str, list[dict[str, Any]]] = {}
-    for payment in store.cached("payment").values():
-        by_invoice.setdefault(payment["invoiceId"], []).append(payment)
     candidates = []
-    for invoice in store.cached("invoice").values():
+    for invoice in invoices:
         if (invoice.get("deleted") or invoice.get("status") != "issued"
                 or not invoice.get("issuedAt") or akahu.nz_day(invoice["issuedAt"]) != day):
             continue
@@ -248,11 +251,132 @@ def copay_evidence(store: Storage, day: str, channel: str, difference: int
         total = cents(invoice["total"])
         if total - insured == difference:
             candidates.append({"confidence": "strong" if zeros else "possible",
+                               "patient_id": invoice["patientId"], "invoice_id": invoice["id"],
                                "reference": invoice["reference"], "total": total,
                                "insured": insured, "owed": difference})
     if len(candidates) > 1:
         return {"confidence": "ambiguous"}
     return candidates[0] if candidates else None
+
+
+def acc_review(deposits: list[dict[str, Any]], payments: list[dict[str, Any]]
+               ) -> dict[str, list[dict[str, Any]]]:
+    """Require a whole next-day batch and account for competing nearby receipts."""
+    claims = [d for d in deposits if bank_fields(d)[0] == "acc claims"]
+    counts = Counter(d["date"] for d in claims)
+    days: dict[str, list[dict[str, Any]]] = {}
+    for p in payments:
+        if p["method"].casefold() in {"acc", "acc payment"}:
+            days.setdefault(p["day"], []).append(p)
+    balanced = {}
+    for d in claims:
+        day = (date.fromisoformat(d["date"]) + timedelta(days=1)).isoformat()
+        rows = days.get(day, [])
+        if (counts[d["date"]] == 1 and rows and all(p["named"] and p["cents"] > 0 for p in rows)
+                and sum(p["cents"] for p in rows) == d["amount_cents"]):
+            balanced[day] = d
+    results = {}
+    for day, d in balanced.items():
+        banked = date.fromisoformat(d["date"])
+        alternatives = [other for other, rows in days.items()
+                        if other != day and abs(date.fromisoformat(other) - banked) <= NEAR
+                        and (any(p["cents"] == d["amount_cents"] for p in rows)
+                             or sum(p["cents"] for p in rows) == d["amount_cents"])]
+        if any(other not in balanced or balanced[other]["amount_cents"] == d["amount_cents"]
+               for other in alternatives):
+            d["review"] = "Another ACC payment also fits. Check the remittance."
+            continue
+        d["label"] = "ACC"
+        d["review"] = "All ACC payments recorded the next day. Check the remittance."
+        if alternatives:
+            d["review"] += " The other payment fits a separate full batch."
+        results[d["akahu_id"]] = days[day]
+    return results
+
+
+def bank_fields(d: dict[str, Any]) -> tuple[str, ...]:
+    """Preserve field boundaries so shared payers can distinguish recipients."""
+    return tuple(" ".join((d[k] or "").casefold().split())
+                 for k in ("particulars", "code", "reference"))
+
+
+def transfer_review(store: Storage, deposits: list[dict[str, Any]], payments: list[dict[str, Any]],
+                    by_invoice: dict[str, list[dict[str, Any]]], invoices: list[dict[str, Any]]
+                    ) -> dict[str, list[dict[str, Any]]]:
+    """Compare direct deposits with patient identity, bank details and invoice evidence."""
+    history: dict[tuple[str, ...], set[str]] = {}
+    for old in store.deposits("matched"):
+        if len(old["matches"]) == 1 and old["reference"]:
+            history.setdefault(bank_fields(old), set()).add(old["matches"][0]["patient_id"])
+    names = store.cached("patient")
+    direct = [p for p in payments if p["named"] and p["method"].casefold() == "direct deposit"]
+    candidates = []
+    for d in deposits:
+        if card_day(d) or not d["description"].casefold().startswith(
+                ("direct credit", "automatic payment")):
+            continue
+        fields = bank_fields(d)
+        if fields[0] == "acc claims":
+            continue
+        known = history.get(fields, set())
+        joined = " ".join(filter(None, fields))
+        full_names = {pid for pid, p in names.items() if len((p.get("name") or "").split()) >= 2
+                      and p["name"].casefold() in (*fields, joined)}
+        people = known | full_names
+        if len(people) != 1:
+            if people:
+                d["review"] = "Bank details point to different patients. Check the reference."
+            continue
+        patient = next(iter(people))
+        d["review_patient"] = patient
+        rows = [p for p in direct if p["patient_id"] == patient and p["day"] == d["date"]
+                and p["cents"] == d["amount_cents"]]
+        if not rows:
+            if patient in names:
+                source = "Previously matched to" if known else "Bank name matches"
+                d["review"] = (f"{source} {names[patient]['name']}. "
+                               f"No matching Direct Deposit recorded on {d['date']} "
+                               "in the fetched payments.")
+            continue
+        if len(rows) > 1:
+            d["review"] = "Multiple matching payments. Check the invoice."
+            continue
+        row = rows[0]
+        reason = "Previous bank details" if known else "Full name"
+        d["review"] = f"{reason}, date and amount agree."
+        ordinal = re.fullmatch(r"(\d+)(?:st|nd|rd|th)", fields[1])
+        remaining = re.fullmatch(r"\$?(\d+(?:\.\d{1,2})?)\s+remain(?:ing)?", fields[2])
+        name = names[patient]["name"].casefold()
+        if not known and name != joined and (
+                (fields[2] and fields[2] != name and not remaining)
+                or (fields[1] and fields[1] != name and not ordinal)):
+            d["review"] = "Check the reference and code before using the payer's name."
+            continue
+        if ordinal:
+            count = sum(payment_method(p).casefold() == "direct deposit" and
+                        akahu.nz_day(p["createdAt"]) <= row["day"]
+                        for p in by_invoice[row["invoice_id"]])
+            if str(count) != ordinal[1]:
+                d["review"] = "Check the instalment number against the invoice."
+                continue
+            d["review"] += f" Instalment {count}."
+        if remaining:
+            invoice = next((i for i in invoices if i["id"] == row["invoice_id"]), None)
+            if (not invoice or invoice["patientId"] != patient or len(remaining[1]) > 15
+                    or invoice_balance(invoice) != cents(float(remaining[1]))):
+                d["review"] = "Check the remaining balance against the invoice."
+                continue
+            d["review"] += f" Invoice balance ${remaining[1]} agrees."
+        candidates.append((d, row))
+    counts = Counter(p["key"] for _, p in candidates)
+    result = {}
+    for d, row in candidates:
+        if counts[row["key"]] > 1:
+            d["review"] = "Multiple deposits fit the same payment. Check the reference."
+        else:
+            d["label"] = "Direct Deposit"
+            result[d["akahu_id"]] = [row]
+    return result
 
 
 def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
@@ -261,7 +385,20 @@ def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
     last = store.last_fetch()
     fresh = bool(last and not last[1] and not _stale(store.bank_refreshed())
                  and not _stale(store.cache_mark("payment")))
+    for d in deposits:
+        for key in ("review", "label", "review_patient", "warning", "copay"):
+            d.pop(key, None)
     sums = southern_cross_sums(deposits, payments) if fresh else {}
+    # Matched insurer payments and prior instalments still explain open balances.
+    by_invoice: dict[str, list[dict[str, Any]]] = {}
+    invoices = []
+    if fresh:
+        for payment in store.cached("payment").values():
+            by_invoice.setdefault(payment["invoiceId"], []).append(payment)
+        if not _stale(store.cache_mark("invoice")):
+            invoices = list(store.cached("invoice").values())
+        sums.update(acc_review(deposits, payments))
+        sums.update(transfer_review(store, deposits, payments, by_invoice, invoices))
     coverage = store.cache_mark("payment_from")
     counts = Counter(card_day(d) for d in deposits)
     for d in deposits:
@@ -269,7 +406,6 @@ def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
         if not card:
             continue
         channel, day = card
-        d.pop("copay", None)
         d["channel"], d["card_day"] = card
         methods = CARD_METHODS[channel]
         rows = [p for p in payments if p["day"] == day and p["method"].casefold() in methods
@@ -289,7 +425,7 @@ def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
             d["warning"] = "Check the patient names and amounts in Principle."
         elif not d["difference"]:
             sums[d["akahu_id"]] = rows
-        elif evidence := copay_evidence(store, day, channel, d["difference"]):
+        elif evidence := copay_evidence(invoices, by_invoice, day, channel, d["difference"]):
             d["copay"] = evidence
     return sums
 
@@ -308,7 +444,11 @@ def page(request: Request, staff: CurrentStaff, configured: Configured, store: S
                 key = f"{match['principle_transaction_id']}:{match['invoice_id']}"
                 if key in payments:
                     match["recorded"] = akahu.nz_day(payments[key]["createdAt"])
+    slug = configured.workspace_slug
+    patients_url = (f"{PRINCIPLE_WEB_URLS[configured.environment]}/{slug}/patients"
+                    if re.fullmatch(r"[a-z0-9-]+", slug) else None)
     return render(request, "reconcile.html", staff, configured, store, tab=tab,
+                  patients_url=patients_url,
                   deposits=deposits, sums=sums, names=store.cached("patient"),
                   refreshed=local_time(refreshed), bank_stale=_stale(refreshed),
                   principle_read=local_time(read), principle_stale=_stale(read),
@@ -337,16 +477,17 @@ def find_and_match(request: Request, akahu_id: str, staff: CurrentStaff,
     banked = date.fromisoformat(deposit["date"])
     card = card_day(deposit)
     selected: set[str] = set()
+    deposits = store.deposits("open")
+    suggestions = suggestions_for(store, deposits, payments)
+    slip = next((d for d in deposits if d["akahu_id"] == akahu_id), {})
+    preferred = {p["key"] for p in suggestions.get(akahu_id, [])} if not card else set()
+    patient = slip.get("review_patient")
     if card:
         invoices = []
         payments = [p for p in payments if p["cents"] > 0 and
                     p["method"].casefold() in CARD_METHODS[card[0]]]
-        if not (q.strip() or recorded or amount or same):
-            deposits = store.deposits("open")
-            suggestions_for(store, deposits, payments)
-            slip = next((d for d in deposits if d["akahu_id"] == akahu_id), None)
-            if slip and not slip.get("warning"):
-                selected = {p["key"] for p in slip["card_rows"]}
+        if slip and not (q.strip() or recorded or amount or same or slip.get("warning")):
+            selected = {p["key"] for p in slip["card_rows"]}
     if same:
         recorded = deposit["date"]
         amount = f"{deposit['amount_cents'] / 100:.2f}"
@@ -368,15 +509,20 @@ def find_and_match(request: Request, akahu_id: str, staff: CurrentStaff,
         requested = cents(float(amount))
         payments = [p for p in payments if p["cents"] == requested]
     if not (search or recorded or amount or card):
-        payments = [p for p in payments
-                    if abs(date.fromisoformat(p["day"]) - banked) <= NEAR]
-    payments.sort(key=lambda p: (p["key"] not in selected, p["cents"] != deposit["amount_cents"],
+        payments = [p for p in payments if abs(date.fromisoformat(p["day"]) - banked) <= NEAR
+                    or (patient == p["patient_id"] and p["cents"] == deposit["amount_cents"]
+                        and p["method"].casefold() == "direct deposit")]
+    invoices.sort(key=lambda i: i["patient_id"] != patient)
+    payments.sort(key=lambda p: (p["key"] not in selected, p["key"] not in preferred,
+                                 p["cents"] != deposit["amount_cents"],
+                                 p["patient_id"] != patient,
                                  abs(date.fromisoformat(p["day"]) - banked), p["patient"]))
     repeated = any(p["cents"] == deposit["amount_cents"] and len(dates[p["patient_id"]]) > 1
                    for p in payments)
     return render(request, "reconcile_match.html", staff, configured, store, deposit=deposit,
                   repeated=repeated, recorded=recorded, amount=amount, card=card, selected=selected,
-                  payments=payments, invoices=invoices, q=q)
+                  payments=payments, invoices=invoices, q=q, review=slip.get("review"),
+                  preferred=preferred, review_patient=patient)
 
 
 class Ticked(BaseModel):
@@ -409,11 +555,15 @@ def match(akahu_id: str, body: Match, staff: CurrentStaff, configured: Configure
     if card:
         invoices = []
         payments = [p for p in payments if p["method"].casefold() in CARD_METHODS[card[0]]]
+    method: Literal["manual", "sum", "suggested"] = "manual"
     if body.sum_match:
-        batch = suggestions_for(store, store.deposits("open"), payments).get(akahu_id)
+        deposits = store.deposits("open")
+        batch = suggestions_for(store, deposits, payments).get(akahu_id)
         if not batch or body.items != [
                 Ticked(payment=p["key"], cents=p["cents"]) for p in batch]:
             raise HTTPException(409, "The suggested match changed. Reload and review it.")
+        slip = next(d for d in deposits if d["akahu_id"] == akahu_id)
+        method = "suggested" if slip.get("label") == "Direct Deposit" else "sum"
     open_payments = {p["key"]: p for p in payments}
     owed = {i["key"]: i for i in invoices}
     rows = []
@@ -437,11 +587,11 @@ def match(akahu_id: str, body: Match, staff: CurrentStaff, configured: Configure
             raise HTTPException(422, "Tick a payment or an invoice.")
     try:
         store.match_deposit(akahu_id, rows, staff.email,
-                            method="sum" if body.sum_match else "manual")
+                            method=method)
     except MatchRefusedError as error:
         raise HTTPException(409, str(error)) from None
     audit(configured, "deposit_matched", akahu_id=akahu_id, staff=staff.email,
-          method="sum" if body.sum_match else "manual",
+          method=method,
           matches=[asdict(row) for row in rows])
     return {"url": "/reconcile"}
 

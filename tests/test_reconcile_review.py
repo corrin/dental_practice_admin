@@ -1,0 +1,143 @@
+"""Review only distinct, supported receipts from the two sides of a deposit."""
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dental_practice_admin import akahu
+from dental_practice_admin.app import create_app
+from dental_practice_admin.storage import MatchRow, Storage
+from tests.settings import fake_settings
+
+STAMP = datetime.now(UTC).isoformat()
+
+
+def receipt(db: Storage, key: str, method: str, day: str, amount: int,
+            patient: str = "one") -> None:
+    row = {"id": key, "invoiceId": "bill-" + key, "patientId": patient,
+           "amount": amount / 100, "createdAt": day + "T00:00:00Z", "status": "complete",
+           "extendedData": {"transactionType": {"name": method}}}
+    db.update_cache("payment", [(f"{key}:bill-{key}", patient, row)], [], STAMP)
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> Iterator[Storage]:
+    store = Storage(fake_settings(tmp_path).database_path)
+    store.update_cache("patient", [
+        ("one", "one", {"name": "Casey Fake"}), ("two", "two", {"name": "Sam Fake"})], [], None)
+    store.record_fetch([])
+    yield store
+    store.close()
+
+
+def review(tmp_path: Path) -> str:
+    with TestClient(create_app(fake_settings(tmp_path, workspace_slug="test-room"))) as web:
+        return web.get("/reconcile").text
+
+
+def test_each_batch_payment_links_to_its_own_invoice(db: Storage, tmp_path: Path) -> None:
+    db.record_deposits([akahu.Deposit("card", "2026-12-10", 5000, "Shift4", None,
+                                      "Shift4", "FAKE 09/12")], STAMP)
+    db.update_cache("payment_from", [], [], "2026-12-01")
+    for key in ("a", "b"):
+        receipt(db, key, "Shift4", "2026-12-09", 2500)
+    page = review(tmp_path)
+    for key in ("a", "b"):
+        path = f"https://fake.principle.invalid/test-room/patients/one/account/invoices/bill-{key}"
+        assert f'href="{path}"' in page
+    assert 'target="_blank"' in page and "noreferrer" in page
+
+
+def test_acc_requires_the_whole_next_day_and_rechecks_at_confirmation(
+    db: Storage, tmp_path: Path,
+) -> None:
+    db.record_deposits([akahu.Deposit("acc", "2026-12-03", 6839, "ACC Claims", "ACC Claims",
+                                      None, "FAKE")], STAMP)
+    receipt(db, "earlier", "acc", "2026-11-28", 6839)
+    receipt(db, "right", "acc", "2026-12-04", 6839)
+    uncertain = review(tmp_path)
+    assert 'data-sum="acc"' not in uncertain and "Another ACC payment" in uncertain
+    receipt(db, "partner", "ACC Payment", "2026-11-28", 14771)
+    db.record_deposits([akahu.Deposit("first", "2026-11-27", 21610, "ACC Claims",
+                                      "ACC Claims", None, "FAKE2")], STAMP)
+    page = review(tmp_path)
+    assert 'data-sum="acc"' in page and 'data-sum="first"' in page
+    assert "bill-right" in page and "bill-earlier" in page
+    receipt(db, "extra", "ACC Payment", "2026-12-04", 1)
+    assert 'data-sum="acc"' not in review(tmp_path)
+    with TestClient(create_app(fake_settings(tmp_path))) as web:
+        assert web.post("/reconcile/acc/match", json={"sum_match": True, "items": [
+            {"payment": "right:bill-right", "cents": 6839}]}).status_code == 409
+
+
+def test_direct_deposit_needs_a_unique_name_day_and_amount(db: Storage, tmp_path: Path) -> None:
+    db.record_deposits([akahu.Deposit("third", "2026-12-03", 3000, "Direct Credit",
+                                      "casey fake", "", "")], STAMP)
+    receipt(db, "old", "Direct Deposit", "2026-11-26", 3000)
+    receipt(db, "other", "Direct Deposit", "2026-12-03", 3000, "two")
+    assert 'data-sum="third"' not in review(tmp_path)
+    receipt(db, "right", "Direct Deposit", "2026-12-03", 3000)
+    page = review(tmp_path)
+    assert 'data-sum="third"' in page and "bill-right" in page
+    with TestClient(create_app(fake_settings(tmp_path))) as web:
+        find = web.get("/reconcile/third").text
+        assert find.split('data-payment="', 1)[1].startswith("right:")
+        assert "Full name, date and amount agree" in find and "checked>" not in find
+    receipt(db, "duplicate", "Direct Deposit", "2026-12-03", 3000)
+    page = review(tmp_path)
+    assert 'data-sum="third"' not in page and "Multiple matching payments" in page
+
+
+def test_partner_reference_overrides_payer_name(db: Storage, tmp_path: Path) -> None:
+    db.record_deposits([akahu.Deposit("shared", "2026-12-03", 3000, "Direct Credit",
+                                      "Casey Fake", "", "Sam")], STAMP)
+    receipt(db, "payer", "Direct Deposit", "2026-12-03", 3000)
+    page = review(tmp_path)
+    assert 'data-sum="shared"' not in page and "Check the reference" in page
+
+
+def test_check_instalment_and_remaining_balance(db: Storage, tmp_path: Path) -> None:
+    db.record_deposits([akahu.Deposit("third", "2026-12-03", 3000, "Direct Credit",
+                                      "casey fake", "3rd", "167 remain")], STAMP)
+    receipt(db, "right", "Direct Deposit", "2026-12-03", 3000)
+    assert "Check the instalment number" in review(tmp_path)
+    row = db.cached("payment")["right:bill-right"]
+    for day in ("2026-10-23", "2026-11-04"):
+        prior = dict(row, id=day, createdAt=day + "T00:00:00Z", amount=60)
+        db.update_cache("payment", [(day + ":bill-right", "one", prior)], [], STAMP)
+    assert "Check the remaining balance" in review(tmp_path)
+    invoice = {"id": "bill-right", "reference": "FAKE", "total": 717, "patientId": "one",
+               "createdAt": STAMP, "transactionAllocations": [
+                   {"allocations": [{"allocatedAmount": 550}]}]}
+    db.update_cache("invoice", [("bill-right", "one", invoice)], [], STAMP)
+    assert "Invoice balance $167 agrees" in review(tmp_path)
+
+
+def test_two_deposits_competing_for_one_receipt_require_review(db: Storage, tmp_path: Path) -> None:
+    db.record_deposits([akahu.Deposit(key, "2026-12-03", 3000, "Direct Credit",
+                                      "casey fake", "", "") for key in ("a", "b")], STAMP)
+    receipt(db, "right", "Direct Deposit", "2026-12-03", 3000)
+    page = review(tmp_path)
+    assert "data-sum=" not in page and "Multiple deposits" in page
+
+
+def test_repeat_reference_identifies_patient_without_taking_another_week(
+    db: Storage, tmp_path: Path,
+) -> None:
+    db.record_deposits([akahu.Deposit(key, day, 5000, "Automatic Payment", "Fake", "", ref)
+                         for key, day, ref in [("old", "2026-12-03", "Casey-A"),
+                                               ("week", "2026-12-10", "Casey-A"),
+                                               ("partner", "2026-12-10", "Sam")]], STAMP)
+    receipt(db, "matched", "Direct Deposit", "2026-12-03", 5000)
+    receipt(db, "earlier", "Direct Deposit", "2026-11-26", 5000)
+    db.match_deposit("old", [MatchRow("one", "bill-matched", 5000, "matched")], "staff")
+    page = review(tmp_path)
+    assert page.count("Previously matched to Casey Fake") == 1
+    assert "No matching Direct Deposit recorded on 2026-12-10" in page
+    with TestClient(create_app(fake_settings(tmp_path))) as web:
+        find = web.get("/reconcile/week").text
+        assert "No matching Direct Deposit" in find and 'data-payment="earlier:' in find
+        assert "Different date" in find and "checked>" not in find
+    assert "data-sum=" not in page
