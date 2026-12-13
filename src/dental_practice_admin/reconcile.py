@@ -214,6 +214,47 @@ def card_day(d: dict[str, Any]) -> tuple[str, str] | None:
     return "Smartpay", trading.isoformat()
 
 
+def copay_evidence(store: Storage, day: str, channel: str, difference: int
+                   ) -> dict[str, Any] | None:
+    """Explain a gap for review. A zero-dollar entry cannot settle an invoice."""
+    if difference <= 0 or _stale(store.cache_mark("invoice")):
+        return None
+    # The insurer payment can already belong to a reconciled settlement.
+    by_invoice: dict[str, list[dict[str, Any]]] = {}
+    for payment in store.cached("payment").values():
+        by_invoice.setdefault(payment["invoiceId"], []).append(payment)
+    candidates = []
+    for invoice in store.cached("invoice").values():
+        if (invoice.get("deleted") or invoice.get("status") != "issued"
+                or not invoice.get("issuedAt") or akahu.nz_day(invoice["issuedAt"]) != day):
+            continue
+        rows = by_invoice.get(invoice["id"], [])
+        allocations = {t["transactionId"]: sum(cents(a["allocatedAmount"])
+                                               for a in t["allocations"])
+                       for t in invoice["transactionAllocations"]}
+        if not rows or set(allocations) != {p["id"] for p in rows}:
+            continue
+        if any(p["patientId"] != invoice["patientId"] or p.get("deleted")
+               or p.get("status") != "complete" or akahu.nz_day(p["createdAt"]) != day
+               or cents(p["amount"]) != allocations[p["id"]] for p in rows):
+            continue
+        insurer = [p for p in rows if payment_method(p).casefold() == "southern cross"
+                   and p["amount"] > 0]
+        zeros = [p for p in rows if payment_method(p).casefold() in CARD_METHODS[channel]
+                 and p["amount"] == 0]
+        if len(insurer) != 1 or len(zeros) > 1 or len(rows) != 1 + len(zeros):
+            continue
+        insured = allocations[insurer[0]["id"]]
+        total = cents(invoice["total"])
+        if total - insured == difference:
+            candidates.append({"confidence": "strong" if zeros else "possible",
+                               "reference": invoice["reference"], "total": total,
+                               "insured": insured, "owed": difference})
+    if len(candidates) > 1:
+        return {"confidence": "ambiguous"}
+    return candidates[0] if candidates else None
+
+
 def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
                     payments: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     """Offer one-click confirmation only after a successful, current fetch."""
@@ -228,6 +269,7 @@ def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
         if not card:
             continue
         channel, day = card
+        d.pop("copay", None)
         d["channel"], d["card_day"] = card
         methods = CARD_METHODS[channel]
         rows = [p for p in payments if p["day"] == day and p["method"].casefold() in methods
@@ -247,6 +289,8 @@ def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
             d["warning"] = "Check the patient names and amounts in Principle."
         elif not d["difference"]:
             sums[d["akahu_id"]] = rows
+        elif evidence := copay_evidence(store, day, channel, d["difference"]):
+            d["copay"] = evidence
     return sums
 
 
