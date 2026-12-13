@@ -83,7 +83,7 @@ class FakeAkahu:
             raise FakeAkahuUnhandledRequestError(f"no answer for {path} {sorted(query)}")
         start = datetime.fromisoformat(query["start"])
         rows = sorted((t for t in self.transactions
-                       if datetime.fromisoformat(t["date"]) >= start),
+                       if datetime.fromisoformat(t["date"]) > start),
                       key=lambda t: (t["date"], t["_id"]))
         offset = int(query.get("cursor", "0"))
         page = rows[offset:offset + PAGE_SIZE]

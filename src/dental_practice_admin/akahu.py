@@ -8,7 +8,7 @@ account in Phase 0 of docs/bank-reconciliation.md.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -70,7 +70,9 @@ async def statement(settings: Settings, since: date,
     """
     headers = {"Authorization": f"Bearer {settings.akahu_user_token.get_secret_value()}",
                "X-Akahu-ID": settings.akahu_app_token.get_secret_value()}
-    start = datetime.combine(since, datetime.min.time(), NZ).isoformat()
+    # Akahu excludes transactions stamped exactly at start, including NZ midnight.
+    midnight = datetime.combine(since, datetime.min.time(), NZ)
+    start = (midnight - timedelta(seconds=1)).isoformat()
     rows: list[dict[str, Any]] = []
     async with httpx.AsyncClient(base_url=settings.akahu_base_url, headers=headers,
                                  transport=transport, timeout=60) as client:
