@@ -29,19 +29,22 @@
 <p class="alert alert-warning">Check the recorded date and bank reference. The same patient has
 payments for this amount on different dates. Another week's payment would also balance.</p>
 {% endif %}
-<p class="quiet">{% if q or recorded or amount %}Matching your search.{% else %}Recorded within a week of the deposit, same amount first.{% endif %}</p>
+<p class="quiet">{% if card %}{{ card[0] }} payments only. Trading day {{ card[1] or 'unknown' }}.
+Check the terminal report before changing the selection. Searching clears the ticks.
+{% elif q or recorded or amount %}Matching your search.{% else %}Recorded within a week of the deposit, same amount first.{% endif %}</p>
 {% if not payments %}<p class="quiet" data-automation-id="no-payments">None.</p>{% else %}
 <table data-automation-id="payment-list">
   <tr><th></th><th>Patient</th><th>Method</th><th>Recorded</th><th>Amount</th></tr>
   {% for p in payments %}
   <tr>
-    <td><input type="checkbox" class="form-check-input" data-payment="{{ p.key }}" data-cents="{{ p.cents }}" aria-label="Match {{ p.patient }}"></td>
+    <td><input type="checkbox" class="form-check-input" data-payment="{{ p.key }}" data-cents="{{ p.cents }}" aria-label="Match {{ p.patient }}" {% if p.key in selected %}checked{% endif %}></td>
     <td>{{ p.patient }}</td><td>{{ p.method }}</td><td class="mono">{{ p.day }}</td>
     <td class="mono">${{ '{:,.2f}'.format(p.cents / 100) }}</td>
   </tr>
   {% endfor %}
 </table>{% endif %}
 
+{% if not card %}
 <h2 class="h5">Unpaid invoices</h2>
 <p class="quiet">For a payment nobody has keyed in Principle yet. Change the amount to split it for a part payment.</p>
 {% if not invoices %}<p class="quiet" data-automation-id="no-invoices">None.</p>{% else %}
@@ -57,11 +60,14 @@ payments for this amount on different dates. Another week's payment would also b
   {% endfor %}
 </table>{% endif %}
 
+{% endif %}
+{% if card %}<div class="sticky-bottom bg-white py-2">{% endif %}
 <p data-automation-id="running-total">Ticked <span class="mono" id="ticked">$0.00</span> of
   <span class="mono">${{ '{:,.2f}'.format(deposit.amount_cents / 100) }}</span>:
   <strong id="difference" class="mono"></strong></p>
 <button class="btn btn-primary" id="ok" disabled data-automation-id="match-ok">OK</button>
 <p class="text-danger" id="status" role="alert"></p>
+{% if card %}</div>{% endif %}
 <script>
 const target = {{ deposit.amount_cents }};
 const el = id => document.getElementById(id);

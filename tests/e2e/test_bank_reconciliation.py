@@ -1,4 +1,6 @@
 """Staff fetch deposits from the bank and match one by hand, in the browser."""
+import sqlite3
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -8,8 +10,50 @@ from playwright.sync_api import Page, expect
 from dental_practice_admin import akahu
 from dental_practice_admin.storage import Storage
 from tests.settings import fake_settings
+from tests.test_card_settlements import load_cards
 
 pytestmark = pytest.mark.e2e
+
+
+@pytest.fixture
+def card_replay(spine: dict[str, str]) -> Iterator[str]:
+    store = Storage(fake_settings(Path(spine["ADMIN_DATA_ROOT"])).database_path)
+    snapshot = sqlite3.connect(":memory:")
+    store.db.backup(snapshot)
+    try:
+        load_cards(store)
+        yield spine["APP_URL"] + "/reconcile"
+    finally:
+        snapshot.backup(store.db)
+        snapshot.close()
+        store.close()
+
+
+def test_staff_confirm_smartpay_and_investigate_paymark(page: Page, card_replay: str) -> None:
+    page.goto(card_replay)
+    rows = page.get_by_test_id("deposit-row")
+    exact = rows.filter(has_text="$1,874.25")
+    exact.get_by_text("Review 8 payments").click()
+    expect(exact.get_by_role("listitem")).to_have_count(8)
+    exact.get_by_role("button", name="OK").click()
+    expect(exact).to_have_count(0)
+    page.get_by_role("link", name="Reconciled").click()
+    expect(exact.get_by_text("Sum", exact=True)).to_be_visible()
+    expect(exact.get_by_role("listitem").filter(has_text="Recorded 2026-12-09")).to_have_count(8)
+    exact.get_by_role("button", name="Unreconcile").click()
+    expect(exact).to_have_count(0)
+    page.get_by_role("link", name="To reconcile").click()
+    expect(exact.get_by_text("Review 8 payments")).to_be_visible()
+    short = rows.filter(has_text="$1,876.25")
+    expect(short).to_contain_text("$26.25 more in the bank")
+    expect(short.get_by_role("button", name="OK")).to_have_count(0)
+    short.get_by_role("link", name="Find & Match").click()
+    expect(page.locator("[data-payment]:checked")).to_have_count(3)
+    expect(page.get_by_test_id("running-total")).to_contain_text("$26.25 still to find")
+    expect(page.get_by_test_id("match-ok")).to_be_disabled()
+    expect(page.get_by_test_id("payment-list")).not_to_contain_text("Shift4")
+    page.locator("[data-payment]:checked").first.uncheck()
+    expect(page.locator("[data-payment]:checked")).to_have_count(2)
 
 
 def test_staff_match_a_transfer_to_the_payment_already_in_principle(
