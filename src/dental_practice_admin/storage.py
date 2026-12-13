@@ -184,10 +184,12 @@ class Storage:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA busy_timeout=15000")
         self.db.executescript(SCHEMA)
-        with self._write() as db:
-            if not db.execute("SELECT 1 FROM pragma_table_info('bank_deposits')"
-                              " WHERE name = 'method'").fetchone():
-                db.execute("ALTER TABLE bank_deposits ADD COLUMN method TEXT")
+        has_method = "SELECT 1 FROM pragma_table_info('bank_deposits') WHERE name = 'method'"
+        if not self.db.execute(has_method).fetchone():
+            with self._write() as db:
+                # The task runner and web process can open the same database at startup.
+                if not db.execute(has_method).fetchone():
+                    db.execute("ALTER TABLE bank_deposits ADD COLUMN method TEXT")
 
     def close(self) -> None:
         self.db.close()
