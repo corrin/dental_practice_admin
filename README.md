@@ -150,6 +150,13 @@ sign-out button because it does not establish a Google session.
 
 ## Running the tests
 
+Run `./scripts/release_gate.ps1 -LocalOnly` on Windows before merging. It installs
+locked dependencies and runs lint, type checks, the interface check, the fake and
+browser suites and the code size check. Install Chromium and Chrome for Testing once
+as described in this README. Report the counts in the PR. A clean checkout also prints
+the Git tree hash for comparison with `git rev-parse 'HEAD^{tree}'`. GitHub runs only
+Ruff on pull requests.
+
 ```powershell
 uv sync
 uv run pytest                          # fake only: hermetic, fast, needs no credentials

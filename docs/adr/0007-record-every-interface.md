@@ -25,8 +25,8 @@ exactly what the real system sent, and a system is added to the application with
   interface the real system lacks; nothing in `src/` calls it.
 - The snapshot and the recordings derive from patient records, so they live under
   `ADMIN_DATA_ROOT`, never in this checkout. The same recorder run writes an anonymised copy of
-  both into `tests/snapshot/`, which is committed and names the day it was taken. GitHub's
-  `hermetic` check runs the whole suite on the copy; the release gate runs it on both.
+  both into `tests/snapshot/`, which is committed and names the day it was taken. The local
+  Windows suite runs on the copy. The release gate runs on both.
 - The anonymised copy represents production exactly except for names and numbers. Every time,
   date, duration, status, amount, treatment and appointment type is kept as Principle sent it.
   Replaced, the same way wherever it appears: names of people and the practice, phone numbers,
