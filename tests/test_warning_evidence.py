@@ -99,6 +99,10 @@ async def test_generated_pages_preserve_evidence_without_inventing_coverage(
     assert [len(p["result"]["data"]) for p in pages] == [20, 3]
     assert all(set(p) == {"result"} for p in pages)
     assert pages[0]["result"]["meta"]["nextOffsetId"]
+    assert not pages[-1]["result"]["meta"].get("nextOffsetId")
+    single = await page_evidence(principle_settings, 100)
+    assert len(single) == 1
+    assert not single[0]["result"]["meta"].get("nextOffsetId")
 
 
 class Answer(BaseModel):
