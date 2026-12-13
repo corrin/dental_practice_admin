@@ -104,6 +104,13 @@ def name_of(request: httpx.Request) -> str:
     Its operationId, Firestore collection, Firebase call or SMS bridge route.
     """
     path = request.url.path
+    if request.url.host == "people.googleapis.com":
+        if path.startswith("/v1/contactGroups/"):
+            return "google-contacts/getGroup"
+        if path == "/v1/contactGroups":
+            return "google-contacts/" + ("listGroups" if request.method == "GET" else "createGroup")
+        if path.startswith("/v1/people") and ":" in path:
+            return "google-contacts/" + path.rsplit(":", 1)[1]
     if path.startswith("/smsgateway/"):
         return "sms-bridge/" + path.removeprefix("/smsgateway/")
     if "/documents/" in path:
@@ -507,6 +514,8 @@ def report_old(days: int) -> None:
 async def main() -> None:
     """Capture every recording the fake needs, successes and refusals alike."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--contacts", action="store_true",
+                        help="only read the caller ID group and record its responses")
     parser.add_argument("--create-patient", action="store_true",
                         help="also create an undeletable [TEST] patient on staging")
     parser.add_argument("--older-than", type=int, nargs="?", const=60, metavar="DAYS",
@@ -517,6 +526,16 @@ async def main() -> None:
         report_old(arguments.older_than)
         return
     settings = configured(Environment.PRODUCTION)
+    if arguments.contacts:
+        from dental_practice_admin.google_contacts import PEOPLE, access_token, find_group, members
+
+        token = await access_token(settings)
+        capture = Capture(httpx.AsyncHTTPTransport())
+        async with httpx.AsyncClient(base_url=PEOPLE, transport=capture, timeout=60,
+                                     headers={"Authorization": "Bearer " + token}) as phone:
+            await members(phone, await find_group(phone))
+        write_recordings(capture.exchanges, recordings_of(settings))
+        return
     # Before any reading, so a host without the bridge's settings records nothing at all.
     settings.require_sms_bridge()
     staging = configured(Environment.STAGING) if arguments.create_patient else None

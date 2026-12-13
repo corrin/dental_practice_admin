@@ -84,17 +84,22 @@ if (-not $adminHost) { throw "Add ADMIN_HOST=<the public hostname> to $root\.env
 if (-not (Select-String -Path .env -Pattern '^ADMIN_HEALTHCHECKS_PING_URL="?https://' -Quiet)) { throw "Add ADMIN_HEALTHCHECKS_PING_URL=https://hc-ping.com/<ping key> to $root\.env (deploy\production.env.example says more), then run this again." }
 Run icacls .env /inheritance:r /grant:r 'SYSTEM:F' 'Administrators:F' "$($account):R"
 
-if ($ContactsKey -or (Select-String -Path .env -Pattern '^ADMIN_GOOGLE_CONTACTS_USER=[^"\s]' -Quiet)) {
-    $secrets = 'C:\ProgramData\DentalPracticeAdmin\secrets'
+if ($ContactsKey -or (Select-String -Path .env -Pattern '^ADMIN_GOOGLE_CONTACTS_USER="?[^"\s]' -Quiet)) {
+    $dataRoot = ((Get-Content .env | Where-Object { $_ -match '^ADMIN_DATA_ROOT=' }) -replace '^ADMIN_DATA_ROOT=', '').Trim('"')
+    if (![IO.Path]::IsPathRooted($dataRoot)) { throw 'Set ADMIN_DATA_ROOT to an absolute path.' }
+    $secrets = Join-Path $dataRoot 'secrets'
     $target = Join-Path $secrets 'google-contacts.json'
-    if ($ContactsKey) {
-        $key = Get-Content -LiteralPath $ContactsKey -Raw | ConvertFrom-Json
+    if ($ContactsKey -and !(Test-Path -LiteralPath $target)) {
+        try { $key = Get-Content -LiteralPath $ContactsKey -Raw | ConvertFrom-Json }
+        catch { throw 'Cannot read ContactsKey as JSON.' }
         if ($key.type -ne 'service_account' -or !$key.private_key -or !$key.client_email) {
             throw 'ContactsKey must be a Google service account JSON key.'
         }
         New-Item -ItemType Directory -Force $secrets | Out-Null
         Run icacls $secrets /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' "$($account):(OI)(CI)RX"
         [IO.File]::Copy($ContactsKey, $target, $false)
+    } elseif ($ContactsKey -and (Get-FileHash -LiteralPath $ContactsKey).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+        throw 'A different Contacts key already exists. Review it before rotation.'
     }
     if (!(Test-Path -LiteralPath $target -PathType Leaf)) { throw 'Supply -ContactsKey <path to service account JSON> for caller ID.' }
 }

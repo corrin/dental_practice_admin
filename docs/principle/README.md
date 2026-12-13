@@ -22,6 +22,11 @@ inputs. This establishes recording behaviour, not new website or Firestore busin
 
 ## Entries
 
+Caller ID (production read, 2026-12-13) uses the [patient document fields](firestore.md#patient-documents)
+projected by the private `caller_id` task. Paging by document name with an exclusive cursor
+yielded 2,499 distinct standard numbers and 466 skipped phone entries. A number can occur on
+multiple records. Neither count is a patient count.
+
 Each entry says what the thing is, what it means or is used for, how it was verified (the
 script or test that exercises it), and the date and Principle build it was verified against.
 
