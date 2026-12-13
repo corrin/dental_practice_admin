@@ -1,0 +1,497 @@
+{
+  "excess": {
+    "action": "blocked",
+    "after": {
+      "invoice": {
+        "id": "test",
+        "patientId": "fake",
+        "status": "issued",
+        "total": 129,
+        "transactionAllocations": []
+      },
+      "transactions": [],
+      "profile": {
+        "fields": {
+          "accountSummary": {
+            "mapValue": {
+              "fields": {
+                "paymentSummary": {
+                  "mapValue": {
+                    "fields": {
+                      "outstanding": {
+                        "integerValue": "129"
+                      },
+                      "paymentsReceived": {
+                        "integerValue": "0"
+                      }
+                    }
+                  }
+                },
+                "creditSummary": {
+                  "mapValue": {
+                    "fields": {
+                      "creditRemaining": {
+                        "integerValue": "0"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "credits": [
+        {
+          "document": {
+            "fields": {
+              "deleted": {
+                "booleanValue": true
+              },
+              "amount": {
+                "integerValue": "129"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "partial": {
+    "action": "add",
+    "after": {
+      "invoice": {
+        "id": "test",
+        "patientId": "fake",
+        "status": "issued",
+        "total": 129,
+        "transactionAllocations": [
+          {
+            "transactionId": "tx-0",
+            "allocations": [
+              {
+                "allocatedAmount": 31
+              }
+            ]
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "id": "tx-0",
+          "patientId": "fake",
+          "invoiceId": "test",
+          "type": "payment",
+          "amount": 31,
+          "status": "complete",
+          "description": "test 31",
+          "deleted": false,
+          "extendedData": {
+            "transactionType": {
+              "name": "Direct Deposit"
+            }
+          }
+        }
+      ],
+      "profile": {
+        "fields": {
+          "accountSummary": {
+            "mapValue": {
+              "fields": {
+                "paymentSummary": {
+                  "mapValue": {
+                    "fields": {
+                      "outstanding": {
+                        "integerValue": "98"
+                      },
+                      "paymentsReceived": {
+                        "integerValue": "31"
+                      }
+                    }
+                  }
+                },
+                "creditSummary": {
+                  "mapValue": {
+                    "fields": {
+                      "creditRemaining": {
+                        "integerValue": "0"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "credits": [
+        {
+          "document": {
+            "fields": {
+              "deleted": {
+                "booleanValue": true
+              },
+              "amount": {
+                "integerValue": "129"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "immediate": {
+      "invoice": {
+        "id": "test",
+        "patientId": "fake",
+        "status": "issued",
+        "total": 129,
+        "transactionAllocations": []
+      },
+      "transactions": [
+        {
+          "id": "tx-0",
+          "patientId": "fake",
+          "invoiceId": "test",
+          "type": "payment",
+          "amount": 31,
+          "status": "complete",
+          "description": "test 31",
+          "deleted": false,
+          "extendedData": {
+            "transactionType": {
+              "name": "Direct Deposit"
+            }
+          }
+        }
+      ],
+      "profile": {
+        "fields": {
+          "accountSummary": {
+            "mapValue": {
+              "fields": {
+                "paymentSummary": {
+                  "mapValue": {
+                    "fields": {
+                      "outstanding": {
+                        "integerValue": "129"
+                      },
+                      "paymentsReceived": {
+                        "integerValue": "0"
+                      }
+                    }
+                  }
+                },
+                "creditSummary": {
+                  "mapValue": {
+                    "fields": {
+                      "creditRemaining": {
+                        "integerValue": "0"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "credits": [
+        {
+          "document": {
+            "fields": {
+              "deleted": {
+                "booleanValue": true
+              },
+              "amount": {
+                "integerValue": "129"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "final": {
+    "action": "add",
+    "after": {
+      "invoice": {
+        "id": "test",
+        "patientId": "fake",
+        "status": "paid",
+        "total": 129,
+        "transactionAllocations": [
+          {
+            "transactionId": "tx-1",
+            "allocations": [
+              {
+                "allocatedAmount": 31
+              }
+            ]
+          },
+          {
+            "transactionId": "tx-0",
+            "allocations": [
+              {
+                "allocatedAmount": 98
+              }
+            ]
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "id": "tx-0",
+          "patientId": "fake",
+          "invoiceId": "test",
+          "type": "payment",
+          "amount": 98,
+          "status": "complete",
+          "description": "test 98",
+          "deleted": false,
+          "extendedData": {
+            "transactionType": {
+              "name": "Direct Deposit"
+            }
+          }
+        },
+        {
+          "id": "tx-1",
+          "patientId": "fake",
+          "invoiceId": "test",
+          "type": "payment",
+          "amount": 31,
+          "status": "complete",
+          "description": "test 31",
+          "deleted": false,
+          "extendedData": {
+            "transactionType": {
+              "name": "Direct Deposit"
+            }
+          }
+        }
+      ],
+      "profile": {
+        "fields": {
+          "accountSummary": {
+            "mapValue": {
+              "fields": {
+                "paymentSummary": {
+                  "mapValue": {
+                    "fields": {
+                      "outstanding": {
+                        "integerValue": "0"
+                      },
+                      "paymentsReceived": {
+                        "integerValue": "129"
+                      }
+                    }
+                  }
+                },
+                "creditSummary": {
+                  "mapValue": {
+                    "fields": {
+                      "creditRemaining": {
+                        "integerValue": "129"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "credits": [
+        {
+          "document": {
+            "fields": {
+              "deleted": {
+                "booleanValue": true
+              },
+              "amount": {
+                "integerValue": "129"
+              }
+            }
+          }
+        },
+        {
+          "document": {
+            "fields": {
+              "deleted": {
+                "booleanValue": false
+              },
+              "amount": {
+                "integerValue": "129"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "reverse-final": {
+    "action": "delete",
+    "after": {
+      "invoice": {
+        "id": "test",
+        "patientId": "fake",
+        "status": "issued",
+        "total": 129,
+        "transactionAllocations": [
+          {
+            "transactionId": "tx-0",
+            "allocations": [
+              {
+                "allocatedAmount": 31
+              }
+            ]
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "id": "tx-0",
+          "patientId": "fake",
+          "invoiceId": "test",
+          "type": "payment",
+          "amount": 31,
+          "status": "complete",
+          "description": "test 31",
+          "deleted": false,
+          "extendedData": {
+            "transactionType": {
+              "name": "Direct Deposit"
+            }
+          }
+        }
+      ],
+      "profile": {
+        "fields": {
+          "accountSummary": {
+            "mapValue": {
+              "fields": {
+                "paymentSummary": {
+                  "mapValue": {
+                    "fields": {
+                      "outstanding": {
+                        "integerValue": "98"
+                      },
+                      "paymentsReceived": {
+                        "integerValue": "31"
+                      }
+                    }
+                  }
+                },
+                "creditSummary": {
+                  "mapValue": {
+                    "fields": {
+                      "creditRemaining": {
+                        "integerValue": "0"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "credits": [
+        {
+          "document": {
+            "fields": {
+              "deleted": {
+                "booleanValue": true
+              },
+              "amount": {
+                "integerValue": "129"
+              }
+            }
+          }
+        },
+        {
+          "document": {
+            "fields": {
+              "deleted": {
+                "booleanValue": true
+              },
+              "amount": {
+                "integerValue": "129"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "reverse-partial": {
+    "action": "delete",
+    "after": {
+      "invoice": {
+        "id": "test",
+        "patientId": "fake",
+        "status": "issued",
+        "total": 129,
+        "transactionAllocations": []
+      },
+      "transactions": [],
+      "profile": {
+        "fields": {
+          "accountSummary": {
+            "mapValue": {
+              "fields": {
+                "paymentSummary": {
+                  "mapValue": {
+                    "fields": {
+                      "outstanding": {
+                        "integerValue": "129"
+                      },
+                      "paymentsReceived": {
+                        "integerValue": "0"
+                      }
+                    }
+                  }
+                },
+                "creditSummary": {
+                  "mapValue": {
+                    "fields": {
+                      "creditRemaining": {
+                        "integerValue": "0"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "credits": [
+        {
+          "document": {
+            "fields": {
+              "deleted": {
+                "booleanValue": true
+              },
+              "amount": {
+                "integerValue": "129"
+              }
+            }
+          }
+        },
+        {
+          "document": {
+            "fields": {
+              "deleted": {
+                "booleanValue": true
+              },
+              "amount": {
+                "integerValue": "129"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
