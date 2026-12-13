@@ -191,7 +191,7 @@ def test_removed_schedule_stays_manageable(tmp_path: Path) -> None:
         scheduler.add_job(saved_with_a_revision, "interval", minutes=5, id="f" * 32,
                           name="fake_report", args=["fake_report", "e" * 40, {"numbers": [7]}])
     with TestClient(create_app(configured)) as client:
-        assert client.get("/").context["jobs"][0]["inputs"] == {"numbers": [7]}
+        assert '"inputs": {"numbers": [7]}' in client.get("/").text
         (configured.data_dir / "installed/fake_report/current").unlink()
         page = client.get("/tasks/manage")
         assert "fake_report (unavailable)" in page.text
