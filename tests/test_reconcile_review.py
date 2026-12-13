@@ -37,6 +37,23 @@ def review(tmp_path: Path) -> str:
         return web.get("/reconcile").text
 
 
+def test_bank_and_principle_views_keep_both_sides_visible(db: Storage, tmp_path: Path) -> None:
+    db.record_deposits([akahu.Deposit(k, "2026-12-03", 3000, k, "", "", "")
+                        for k in ("waiting", "linked", "ignored")], STAMP)
+    receipt(db, "paid", "Direct Deposit", "2026-12-03", 3000)
+    receipt(db, "unlinked", "Cash", "2026-12-05", 1000, "two")
+    db.match_deposit("linked", [MatchRow("one", "bill-paid", 3000, "paid")], "staff")
+    db.exclude_deposit("ignored", "not patient", "staff")
+    with TestClient(create_app(fake_settings(tmp_path))) as web:
+        assert "Reconcile (1)" in web.get("/reconcile").text
+        bank = web.get("/reconcile?tab=bank").text
+        assert bank.count('data-automation-id="deposit-row"') == 3
+        account = web.get("/reconcile?tab=transactions").text
+        assert "Casey Fake" in account and "Sam Fake" in account
+        assert "Direct Deposit" in account and "Cash" in account
+        assert "No bank link" in account and "2026-12-03" in account
+
+
 def test_each_batch_payment_links_to_its_own_invoice(db: Storage, tmp_path: Path) -> None:
     db.record_deposits([akahu.Deposit("card", "2026-12-10", 5000, "Shift4", None,
                                       "Shift4", "FAKE 09/12")], STAMP)

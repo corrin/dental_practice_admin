@@ -39,6 +39,11 @@ none. A document path built from the wrong pair returns 404, not an error about 
 
 ## Patient documents
 
+The web client's payment plan model includes paymentSchedule, invoices, status and
+paymentFrequency. Reads of the paymentPlans subcollection under 630 patient records
+with cached invoices or payments returned no plans on 13 December 2026. An empty
+result cannot establish whether a patient has an informal instalment arrangement.
+
 **Verified:** read on staging, 2026-10-01, build `main.ecfbec0077a05029.js`.
 
 | Field | Meaning |

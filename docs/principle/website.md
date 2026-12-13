@@ -12,6 +12,10 @@ establish the invoice route. A link targeting an individual payment within it is
 
 ## Finding elements
 
+In the staging account view, Create Invoice immediately persists an empty draft. Check
+the invoice list before repeating this action. The draft accepts items through the
+Add a Line Item combobox. Verified on the recorder patient on 13 December 2026.
+
 **What:** elements carry no test IDs (`data-testid`, `data-automation-id`). Generated IDs
 such as `mat-input-42` change between visits.
 **Use instead:**

@@ -148,8 +148,9 @@ def invoice_balance(invoice: dict[str, Any]) -> int:
     return cents(invoice["total"] - paid)
 
 
-def open_items(store: Storage) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Payments no deposit covers yet, and unpaid invoices with what is still owed."""
+def open_items(store: Storage, *, include_claimed: bool = False
+               ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Available payments and invoice balances. Account history includes linked payments."""
     names = store.cached("patient")
     claimed = {f"{t}:{i}" for t, i in store.claimed_payments()}
     payments = [
@@ -158,7 +159,7 @@ def open_items(store: Storage) -> tuple[list[dict[str, Any]], list[dict[str, Any
          "patient_id": p["patientId"],
          "named": bool(names.get(p["patientId"], {}).get("name")),
          "day": akahu.nz_day(p["createdAt"]), "cents": cents(p["amount"])}
-        for key, p in store.cached("payment").items() if key not in claimed]
+        for key, p in store.cached("payment").items() if include_claimed or key not in claimed]
     invoices = []
     for invoice in store.cached("invoice").values():
         owed = invoice_balance(invoice)
@@ -502,10 +503,26 @@ def auto_reconcile(settings: Settings, store: Storage, received: set[str]) -> No
 
 @router.get("", response_class=HTMLResponse)
 def page(request: Request, staff: CurrentStaff, configured: Configured, store: Store,
-         tab: Literal["open", "matched", "excluded"] = "open") -> HTMLResponse:
-    """Every deposit in one state: To reconcile, Reconciled or Excluded."""
+         tab: Literal["open", "matched", "excluded", "bank", "transactions"] = "open"
+         ) -> HTMLResponse:
+    """Separate outstanding work, bank history and recorded Principle payments."""
     refreshed, read = store.bank_refreshed(), store.cache_mark("payment")
-    deposits = store.deposits(tab)
+    pending = store.deposits("open")
+    transactions: list[dict[str, Any]] = []
+    if tab == "bank":
+        deposits = pending + store.deposits("matched") + store.deposits("excluded")
+        deposits.sort(key=lambda d: d["date"], reverse=True)
+    elif tab == "transactions":
+        deposits = []
+        linked = {f"{m['principle_transaction_id']}:{m['invoice_id']}": d
+                  for d in store.deposits("matched") for m in d["matches"]
+                  if m["principle_transaction_id"]}
+        transactions, _ = open_items(store, include_claimed=True)
+        for p in transactions:
+            p["bank"] = linked.get(p["key"])
+        transactions.sort(key=lambda p: p["day"], reverse=True)
+    else:
+        deposits = pending if tab == "open" else store.deposits(tab)
     sums = suggestions_for(store, deposits, open_items(store)[0]) if tab == "open" else {}
     if tab == "matched":
         payments = store.cached("payment")
@@ -518,7 +535,7 @@ def page(request: Request, staff: CurrentStaff, configured: Configured, store: S
     patients_url = (f"{PRINCIPLE_WEB_URLS[configured.environment]}/{slug}/patients"
                     if re.fullmatch(r"[a-z0-9-]+", slug) else None)
     return render(request, "reconcile.html", staff, configured, store, tab=tab,
-                  patients_url=patients_url,
+                  patients_url=patients_url, pending=len(pending), transactions=transactions,
                   deposits=deposits, sums=sums, names=store.cached("patient"),
                   refreshed=local_time(refreshed), bank_stale=_stale(refreshed),
                   principle_read=local_time(read), principle_stale=_stale(read),

@@ -42,7 +42,7 @@ def test_staff_confirm_smartpay_and_investigate_paymark(page: Page, card_replay:
     expect(exact.get_by_role("listitem").filter(has_text="Recorded 2026-12-09")).to_have_count(8)
     exact.get_by_role("button", name="Unreconcile").click()
     expect(exact).to_have_count(0)
-    page.get_by_role("link", name="To reconcile").click()
+    page.get_by_role("link", name="Reconcile (").click()
     expect(exact.get_by_text("Review 8 payments")).to_be_visible()
     short = rows.filter(has_text="$1,876.25")
     expect(short).to_contain_text("$26.25 more in the bank")
