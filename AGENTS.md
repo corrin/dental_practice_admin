@@ -17,6 +17,25 @@ For a disposable chat-to-PR report check, use
 For Principle staging browser experiments, read
 [`skills/principle-staging-browser/SKILL.md`](skills/principle-staging-browser/SKILL.md).
 
+## Definition of done
+
+Apply this to every task. Respect the scope the user authorised, including any explicit
+preview or stop point. Track the work through to its intended outcome.
+
+- Check the relevant Practice Manual instructions before changing a workflow. Keep staff
+  instructions current, including what to do when automation fails. Keep practice-specific
+  details in the private manual.
+- Write and run tests for the requested behaviour, failures and safe repeat runs. Record
+  the evidence in the PR. Verify the result where people use it, including dependent systems.
+- Merge and deploy the required changes. For recurring work, automate it, enable its schedule
+  with the correct inputs and time zone, and verify a run under the actual service account.
+  Check the next run and confirm that failures and missed runs will reach someone.
+- Reconcile the result against the request. Check for skipped records, duplicates, temporary
+  exceptions and outstanding follow-up. Preserve manual changes and make any required
+  exclusions survive the next run. Record operational findings privately and clean up.
+- Only report completion when every applicable item is verified. If blocked, say what remains,
+  the impact, and what will unblock it. Finish all independent work first.
+
 ## Keep patient data out of this repository
 
 This repository is public. A patient's details that reach GitHub cannot be taken back, and no scan
@@ -95,7 +114,8 @@ possible, and keep it there.
   GitHub's template, so start the file from it.
 - Mark the pull request ready only when its "Not yet passing" section is empty.
 - When the work is done, mark the pull request ready and run `gh pr merge --auto --merge`. It
-  merges once `hermetic` passes, and GitHub then deletes the branch. Done means merged to `main`.
+  merges once `hermetic` passes, and GitHub then deletes the branch. Verify the merge to `main`
+  and complete the operational checks above.
 - After it merges, remove the worktree and local branch. GitHub deletes only its own copy.
   `uv run python -m scripts.merged_leftovers` lists local branches and worktrees whose work is
   already in `main`.
