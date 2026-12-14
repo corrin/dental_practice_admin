@@ -16,7 +16,7 @@ import sqlite3
 import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -159,6 +159,17 @@ class TaskRun:
     coverage: Coverage
     summary: str
     detail: dict[str, Any] | None
+
+    @property
+    def is_text_check(self) -> bool:
+        return self.task == "text_check" and "phone" in (self.detail or {})
+
+    def text_summary(self, rows: list[dict[str, str]]) -> str:
+        """The bridge retains failures after staff deal with them. Empty IDs flag the phone."""
+        count = sum(bool(row.get("id")) for row in rows)
+        if not count:
+            return "No texts need follow-up."
+        return "1 text needs follow-up." if count == 1 else f"{count} texts need follow-up."
 
     @property
     def is_trustworthy(self) -> bool:
@@ -329,6 +340,14 @@ class Storage:
         rows: list[dict[str, str]] = (run.detail or {}).get("for_staff", [])
         done = self.handled(run.task)
         return [row for row in rows if not row.get("id") or row["id"] not in done]
+
+    def staff_result(self, run: TaskRun) -> TaskRun:
+        if not run.is_text_check or not run.is_trustworthy:
+            return run
+        rows = self.open_for_staff(run)
+        state = ("Phone check failed." if any(not row.get("id") for row in rows)
+                 else "Phone check passed.")
+        return replace(run, summary=f"{state} {run.text_summary(rows)}")
 
     def run(self, run_id: str) -> TaskRun | None:
         row = self.db.execute(

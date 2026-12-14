@@ -111,6 +111,13 @@ def attention(settings: Settings, store: Storage) -> list[dict[str, str]]:
             notes.append({"text": f"{title}: the last automatic run did not complete",
                           "href": f"/runs/{run.run_id}"})
         if open_rows := store.open_for_staff(run):
+            if run.is_text_check:
+                if any(not row.get("id") for row in open_rows):
+                    notes.append({"phone": "down", "href": f"/runs/{run.run_id}"})
+                if any(row.get("id") for row in open_rows):
+                    notes.append({"text": run.text_summary(open_rows),
+                                  "href": f"/runs/{run.run_id}"})
+                continue
             notes.append({"text": f"{title}: {len(open_rows)} for staff to fix",
                           "href": f"/runs/{run.run_id}"})
     return notes

@@ -1,6 +1,7 @@
 """The SMS bridge tells a task which patients' texts never went, and whether the phone is up."""
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -36,6 +37,47 @@ async def test_every_text_the_bridge_gave_up_on_is_listed_with_its_patient(
 async def test_no_failures_is_an_empty_list(settings: Settings) -> None:
     async with SmsBridge(settings, transport(FakeSmsBridge([]))) as client:
         assert await client.failed_texts() == []
+
+
+async def test_only_consecutive_misses_warn_and_a_reply_clears_the_warning(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("dental_practice_admin.sms_bridge.PHONE_INTERVAL", 0)
+    replies = iter([True, False, True, False, None, True])
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/smsgateway/phone-status"
+        up = next(replies)
+        if up is None:
+            raise httpx.ConnectError("bridge unavailable")
+        return httpx.Response(200, json={"up": up, "detail": "Synthetic"})
+
+    async with SmsBridge(settings, httpx.MockTransport(answer)) as client:
+        warnings = client.phone_warnings()
+        async with asyncio.timeout(3):
+            assert [await anext(warnings) for _ in range(4)] == [False, False, True, False]
+        await warnings.aclose()
+
+
+async def test_production_pages_share_one_monitor_and_stop_it_on_shutdown(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dental_practice_admin.app import _lifespan, create_app
+    from dental_practice_admin.config import Environment
+
+    app = create_app(settings)
+    app.state.settings = settings.model_copy(update={"environment": Environment.PRODUCTION})
+    phone = FakeSmsBridge(up=False)
+    client = SmsBridge(settings, transport(phone))
+    monkeypatch.setattr("dental_practice_admin.app.SmsBridge", lambda _: client)
+    monkeypatch.setattr("dental_practice_admin.sms_bridge.PHONE_INTERVAL", 0)
+    async with asyncio.timeout(3), _lifespan(app):
+        while app.state.phone_warning is not True:
+            await asyncio.sleep(0)
+        phone.up = True
+        while app.state.phone_warning is not False:
+            await asyncio.sleep(0)
+    assert client.client.is_closed
 
 
 async def test_a_phone_that_is_down_says_so_and_why(settings: Settings) -> None:
