@@ -32,7 +32,9 @@ def test_phone_warning_appears_and_clears_without_a_reload(
             page.clock.fast_forward(61_000)
             if down:
                 expect(warning).to_contain_text("Check the practice phone")
-                expect(page.get_by_test_id("staff-attention")).to_have_count(0)
+                expect(warning.get_by_role("link")).to_have_attribute("href", f"/runs/{run_id}")
+                other = page.get_by_test_id("staff-attention")
+                expect(other.locator(f'a[href="/runs/{run_id}"]')).to_have_count(0)
             else:
                 expect(warning).to_have_count(0)
     finally:
