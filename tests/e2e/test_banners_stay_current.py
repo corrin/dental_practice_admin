@@ -14,6 +14,33 @@ pytestmark = pytest.mark.e2e
 AFTER_ONE_CHECK = (POLL_SECONDS + 1) * 1000
 
 
+def test_phone_warning_appears_and_clears_without_a_reload(
+    page: Page, spine: dict[str, str],
+) -> None:
+    page.clock.install()
+    page.goto(f"{spine['APP_URL']}/history")
+    store = Storage(settings(Path(spine["ADMIN_DATA_ROOT"])).database_path)
+    ids = []
+    try:
+        warning = page.get_by_test_id("phone-warning")
+        for down in (True, False):
+            run_id = store.start_run("text_check", "scheduler", "fake")
+            ids.append(run_id)
+            rows = [{"id": "", "problem": "No ping"}] if down else []
+            store.finish_run(run_id, Outcome.SUCCEEDED, Coverage.COMPLETE, "Check",
+                             {"phone": "Synthetic", "for_staff": rows})
+            page.clock.fast_forward(61_000)
+            if down:
+                expect(warning).to_contain_text("Check the practice phone")
+                expect(page.get_by_test_id("staff-attention")).to_have_count(0)
+            else:
+                expect(warning).to_have_count(0)
+    finally:
+        for run_id in ids:
+            store.db.execute("DELETE FROM task_runs WHERE run_id=?", (run_id,))
+        store.close()
+
+
 def test_a_page_left_open_shows_a_new_problem_within_one_launcher_check_without_reloading(
     page: Page, spine: dict[str, str],
 ) -> None:

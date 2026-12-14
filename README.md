@@ -431,6 +431,11 @@ The install fills in `ADMIN_SMS_BRIDGE_URL` and `ADMIN_SMS_BRIDGE_API_KEY` itsel
 [SMS_Bridge](https://github.com/corrin/SMS_Bridge)'s `C:\ProgramData\SMS_Bridge\install-settings.json`.
 SMS_Bridge installs after this app, so run this app's install again once it is in.
 
+The production app checks the bridge's phone status once a minute. Two consecutive
+failures display a warning on signed-in staff pages. One healthy result clears it.
+Open pages refresh warnings every minute. Text check counts only messages that
+still need follow-up. Staff can review handled messages or undo a mark in the run.
+
 ### Install and upgrade
 
 In an elevated PowerShell on the server, from any folder but the installation's own:

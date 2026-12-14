@@ -8,8 +8,10 @@ Opening one per request costs nothing next to a page render.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -35,6 +37,7 @@ from dental_practice_admin.chat import ChatDeps, StaffChatServer, model_for
 from dental_practice_admin.chat_store import SqliteChatStore
 from dental_practice_admin.config import Environment, Settings, SignIn, current_settings
 from dental_practice_admin.scripts import load_draft, printable_path
+from dental_practice_admin.sms_bridge import PHONE_INTERVAL, SmsBridge
 from dental_practice_admin.storage import Storage, TaskRun
 from dental_practice_admin.task_ui import router as task_router
 
@@ -49,7 +52,7 @@ def local_time(stamp: str | None) -> str:
 
 
 TEMPLATES.env.globals["local_time"] = local_time
-TEMPLATES.env.globals["poll_seconds"] = schedules.POLL_SECONDS
+TEMPLATES.env.globals["poll_seconds"] = PHONE_INTERVAL
 
 settings = current_settings
 
@@ -79,11 +82,31 @@ def render(request: Request, template: str, staff: StaffUser, configured: Settin
 router = APIRouter()
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    configured = app.state.settings
+    if (configured.environment is not Environment.PRODUCTION or
+            not configured.sms_bridge_url or not configured.sms_bridge_api_key.get_secret_value()):
+        yield
+        return
+    async with SmsBridge(configured) as bridge, asyncio.TaskGroup() as tasks:
+        async def watch() -> None:
+            async for warning in bridge.phone_warnings():
+                app.state.phone_warning = warning
+
+        monitor = tasks.create_task(watch())
+        try:
+            yield
+        finally:
+            monitor.cancel()
+
+
 def create_app(configured: Settings | None = None) -> FastAPI:
     """Resolve one configuration and protect all routes before accepting requests."""
     configured = configured if configured is not None else Settings()
     configured.require_web_configured()
-    app = FastAPI(title="Dental Practice Admin")
+    app = FastAPI(title="Dental Practice Admin", lifespan=_lifespan)
+    app.state.phone_warning = None
     app.state.settings = configured
     app.add_middleware(AccessControl, settings=configured)
     if configured.sign_in is SignIn.GOOGLE:
@@ -157,7 +180,7 @@ def history(
     store: Annotated[Storage, Depends(storage)],
 ) -> HTMLResponse:
     """The most recent runs visible to this staff member."""
-    runs = [run for run in store.recent_runs()
+    runs = [store.staff_result(run) for run in store.recent_runs()
             if not run.task.startswith("draft:") or run.initiator == staff.email]
     titles = {run.task: task_files.title(configured, run.task) for run in runs}
     return render(request, "runs.html", staff, configured, store, runs=runs, titles=titles)
@@ -246,7 +269,7 @@ def run_detail(
     run = visible_run(store, run_id, staff)
     open_rows = store.open_for_staff(run)
     rows = (run.detail or {}).get("for_staff", [])
-    return render(request, "run.html", staff, configured, store, run=run,
+    return render(request, "run.html", staff, configured, store, run=store.staff_result(run),
                   title=task_files.title(configured, run.task),
                   has_audit=(configured.data_dir / "audits" / f"{run_id}.jsonl").is_file(),
                   has_printable=printable_path(configured, run_id).is_file(),

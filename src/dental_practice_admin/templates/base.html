@@ -40,8 +40,7 @@
 {% if staff %}
 {% include "_banners.html" %}
 <script>
-// Reception leaves a page open all day, so the banners are fetched again as often as the
-// launcher checks. Replacing only the banners keeps what staff are typing.
+// Refresh phone and task warnings without losing what reception is typing.
 // The element stays; only its contents change, and only when the app's answer has, so an open
 // "Technical details" stays open.
 const banners = document.getElementById('staff-banners');

@@ -6,6 +6,8 @@ number goes through. Both calls need the bridge's `BRIDGE_API_KEY` as `X-API-Key
 """
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncGenerator
 from types import TracebackType
 
 import httpx2 as httpx
@@ -14,6 +16,8 @@ from pydantic.alias_generators import to_camel
 
 from dental_practice_admin.audit import observed
 from dental_practice_admin.config import Settings
+
+PHONE_INTERVAL = 60
 
 
 class FailedText(BaseModel):
@@ -67,6 +71,20 @@ class SmsBridge:
         self.settings.require_sms_bridge()
         response = (await self.client.get("/smsgateway/phone-status")).raise_for_status()
         return PhoneStatus.model_validate_json(response.content)
+
+    async def phone_warnings(self) -> AsyncGenerator[bool]:
+        """Keep the last scheduled result until a success or two consecutive misses."""
+        misses = 0
+        while True:
+            try:
+                async with asyncio.timeout(10):
+                    up = (await self.phone_status()).up
+            except (TimeoutError, httpx.HTTPError, ValueError):
+                up = False
+            misses = 0 if up else misses + 1
+            if misses != 1:
+                yield misses >= 2
+            await asyncio.sleep(PHONE_INTERVAL)
 
     async def aclose(self) -> None:
         await self.client.aclose()

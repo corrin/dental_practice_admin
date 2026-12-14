@@ -373,6 +373,39 @@ TEXTS = [{"patient": "Fake Dummy", "problem": "Text not sent", "id": "message-a"
          {"patient": "Every patient", "problem": "Texts aren't going out", "id": ""}]
 
 
+def test_text_check_only_counts_messages_still_needing_attention(pages: Pages) -> None:
+    store = pages.store
+    store.mark_handled("text_check", "message-a", "fake-staff")
+    run_id = store.start_run("text_check", "scheduler", "fake")
+    store.finish_run(run_id, Outcome.SUCCEEDED, Coverage.COMPLETE, "1 text not sent.",
+                     {"phone": "OK", "for_staff": TEXTS[:1]})
+    for url in ["/", "/history", f"/runs/{run_id}"]:
+        page = pages.client.get(url).text
+        assert "No texts need follow-up" in page
+        assert "1 text not sent" not in page
+    assert "1 handled" in page
+    assert "Text check" not in pages.client.get("/banners").text
+    store.unmark_handled("text_check", "message-a")
+    assert "1 text needs follow-up" in pages.client.get("/").text
+
+
+def test_phone_outage_is_separate_from_failed_messages(pages: Pages) -> None:
+    store = pages.store
+    store.mark_handled("text_check", "message-a", "fake-staff")
+    run_id = store.start_run("text_check", "scheduler", "fake")
+    store.finish_run(run_id, Outcome.SUCCEEDED, Coverage.COMPLETE, "2 texts not sent.",
+                     {"phone": "No ping", "for_staff": TEXTS})
+    for url in ["/", "/banners", "/history", f"/runs/{run_id}"]:
+        body = pages.client.get(url).text
+        assert "Check the practice phone" in body and "Wi-Fi" in body
+        assert "1 text needs follow-up" in body
+        assert "Fake Dummy" not in pages.client.get("/banners").text
+    recovered = store.start_run("text_check", "scheduler", "fake")
+    store.finish_run(recovered, Outcome.SUCCEEDED, Coverage.COMPLETE, "OK",
+                     {"phone": "OK", "for_staff": TEXTS[:1]})
+    assert "Check the practice phone" not in pages.client.get("/banners").text
+
+
 def test_a_row_staff_have_handled_stops_counting_and_says_who_handled_it(pages: Pages) -> None:
     _launcher_checked(pages, timedelta(minutes=1))
     run_id = _ran(pages, "succeeded", "complete", {"for_staff": TEXTS})
