@@ -449,7 +449,9 @@ def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
         d["difference"] = d["amount_cents"] - d["expected"]
         if not day:
             d["warning"] = "Check the trading date in the reference."
-        elif not fresh or not coverage or day < coverage:
+        elif not fresh:
+            d["warning"] = "Not checked yet. Press Check again."
+        elif not coverage or day < coverage:
             d["warning"] = "Principle's payment history doesn't reach back to this day."
         elif counts[card] > 1:
             d["warning"] = "Several deposits cover this trading day. Check the terminal report."
