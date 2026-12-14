@@ -32,6 +32,14 @@ transaction ID, amount and `createdAt`, the API then returned the new method, an
 history icon. Transaction Type lists the workspace's own payment methods, which differ
 between staging and production. Verified on the recorder patient on 14 December 2026.
 
+Money beyond an invoice's balance cannot go on the invoice: Payment → Manual keeps Submit
+disabled above the balance, and the invoice's Account Credit button only spends existing
+credit (disabled at $0.00 available). The Account tab's Create Account Credit opens "Add
+Account Credit" with Description, Reserve for Practitioner, Treatment Category, Amount and
+Payment Method, the starred ones required, and no date: credit is dated when it is entered.
+Seen on the recorder patient on 14 December 2026, form opened and cancelled; creating one is
+not yet tested.
+
 On 13 December 2026 the first read after a partial payment returned a completed
 transaction while the invoice allocations and patient totals still reflected the
 prior state. The later invoice list and account summary agreed. Verify before
