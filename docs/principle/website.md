@@ -25,6 +25,13 @@ part-paid invoice. Deleting the first payment restored the full balance. The web
 client used the same accounting operation for add and delete. An overpayment left
 Submit disabled and sent no accounting request.
 
+Amend changes a payment's method. Its form holds Amount, Description, Transaction Type,
+Date Received and Allocate To, all editable. Setting Transaction Type kept the same
+transaction ID, amount and `createdAt`, the API then returned the new method, and
+`updatedAt` moved, so a refresh by `updatedFrom` sees it. The payment row gained a
+history icon. Transaction Type lists the workspace's own payment methods, which differ
+between staging and production. Verified on the recorder patient on 14 December 2026.
+
 On 13 December 2026 the first read after a partial payment returned a completed
 transaction while the invoice allocations and patient totals still reflected the
 prior state. The later invoice list and account summary agreed. Verify before

@@ -260,9 +260,10 @@ def test_a_card_day_that_does_not_add_up_says_what_to_fix(
 
 @pytest.mark.parametrize(("credit", "say", "detail"), [
     (2500, "Sam Fake&#39;s $25.00 Credit Card payment on {day} went through Paymark.",
-     "Change its method in Principle to Paymark Credit card, then press Done."),
+     "Amend it in Principle and set Transaction Type to Paymark Credit card, then press Done."),
     (1500, "$25.00 of Credit Card payments on {day} went through Paymark.",
-     "Find them, change their method in Principle to Paymark Credit card, then press Done."),
+     "Find them, amend each in Principle and set Transaction Type to Paymark Credit card,"
+     " then press Done."),
 ])
 def test_a_card_payment_under_the_wrong_terminal_is_one_fix(
     db: Storage, tmp_path: Path, credit: int, say: str, detail: str,
@@ -287,6 +288,7 @@ def test_a_card_payment_under_the_wrong_terminal_is_one_fix(
 def test_an_unknown_payer_asks_what_it_paid_for(db: Storage, tmp_path: Path) -> None:
     db.record_deposits([akahu.Deposit("odd", "2026-12-03", 23000, "Direct Credit",
                                       "nobody known", "", "")], STAMP)
+    db.update_cache("payment", [], [], STAMP)
     page = review(tmp_path)
     assert "Find out what this paid for." in page
     assert "No patient has this name or bank details." in page
@@ -298,3 +300,16 @@ def test_dates_carry_the_year_only_outside_this_year() -> None:
     this_year = datetime.now(akahu.NZ).year
     assert reconcile.short_day(f"{this_year}-12-10") == "10 Dec"
     assert reconcile.short_day(f"{this_year - 1}-12-10") == f"10 Dec {this_year - 1}"
+
+
+def test_out_of_date_rows_say_check_again_instead_of_guessing(
+    db: Storage, tmp_path: Path,
+) -> None:
+    db.record_deposits([
+        akahu.Deposit("odd", "2026-12-03", 23000, "Direct Credit", "nobody known", "", ""),
+        akahu.Deposit("card", "2026-12-10", 5000, "Shift4", None, "Shift4", "FAKE 09/12"),
+    ], "2020-01-01T00:00:00+00:00")
+    page = review(tmp_path)
+    assert page.count("Not checked yet. Press Check again.") == 2
+    assert "No patient has this name" not in page and "Fetch now" not in page
+    assert "data-fetch>Done</button>" not in page

@@ -408,12 +408,17 @@ def transfer_review(store: Storage, deposits: list[dict[str, Any]], payments: li
     return result
 
 
+def is_fresh(store: Storage) -> bool:
+    """The last check finished and both the bank and Principle are current."""
+    last = store.last_fetch()
+    return bool(last and not last[1] and not _stale(store.bank_refreshed())
+                and not _stale(store.cache_mark("payment")))
+
+
 def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
                     payments: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     """Offer one-click confirmation only after a successful, current fetch."""
-    last = store.last_fetch()
-    fresh = bool(last and not last[1] and not _stale(store.bank_refreshed())
-                 and not _stale(store.cache_mark("payment")))
+    fresh = is_fresh(store)
     for d in deposits:
         for key in ("review", "label", "review_patient", "warning", "copay", "enter", "moved"):
             d.pop(key, None)
@@ -445,7 +450,7 @@ def suggestions_for(store: Storage, deposits: list[dict[str, Any]],
         if not day:
             d["warning"] = "Check the trading date in the reference."
         elif not fresh or not coverage or day < coverage:
-            d["warning"] = "Payment history incomplete or out of date. Use Fetch now."
+            d["warning"] = "Principle's payment history doesn't reach back to this day."
         elif counts[card] > 1:
             d["warning"] = "Several deposits cover this trading day. Check the terminal report."
         elif not rows:
@@ -545,8 +550,11 @@ def dollars(amount: int) -> str:
 
 
 def todo(d: dict[str, Any], sums: dict[str, list[dict[str, Any]]],
-         held: dict[str, str]) -> dict[str, Any]:
+         held: dict[str, str], fresh: bool) -> dict[str, Any]:
     """What one open deposit needs from a person: one instruction and its one button."""
+    if not fresh:
+        return {"say": "Not checked yet. Press Check again.",
+                "detail": "The bank or Principle is out of date.", "primary": "find"}
     batch = sums.get(d["akahu_id"])
     if batch:
         if d.get("label") == "Direct Deposit":
@@ -568,9 +576,9 @@ def todo(d: dict[str, Any], sums: dict[str, list[dict[str, Any]]],
                 f"{dollars(moved['cents'])} of Credit Card payments on {short_day(day)}"
                 " went through Paymark.")
             return {"say": say, "primary": "done",
-                    "detail": ("Change its method in Principle to Paymark Credit card,"
-                               if p else "Find them, change their method in Principle to"
-                               " Paymark Credit card,") + " then press Done."}
+                    "detail": ("Amend it in Principle" if p else "Find them, amend each in"
+                               " Principle") + " and set Transaction Type to Paymark Credit card,"
+                              " then press Done."}
         gap = d["difference"]
         if gap > 0:
             hint = d.get("copay")
@@ -615,9 +623,9 @@ def page(request: Request, staff: CurrentStaff, configured: Configured, store: S
     elif tab == "open":
         deposits = sorted(pending, key=lambda d: (d["date"], d["akahu_id"]))
         sums = suggestions_for(store, deposits, open_items(store)[0])
-        held = holds(store, deposits, sums)
+        held, fresh = holds(store, deposits, sums), is_fresh(store)
         for d in deposits:
-            d["todo"] = todo(d, sums, held)
+            d["todo"] = todo(d, sums, held, fresh)
     else:
         deposits = store.deposits("matched") + store.deposits("excluded")
         deposits.sort(key=lambda d: (d["date"], d["akahu_id"]), reverse=True)
