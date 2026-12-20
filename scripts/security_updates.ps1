@@ -34,11 +34,8 @@ function Invoke-Component($Name, $Path) {
     $code = $LASTEXITCODE
     $report = $output -join '' | ConvertFrom-Json
     if (!$report.status) { throw 'Missing result' }
-    # The bridge timestamps swaps only. Its current result checks service state and installed assemblies.
-    if ($Name -eq 'bridge' -and !$code -and $report.status -eq 'current') {
-        if (!$report.version -or $report.installedVersion -ne $report.version) { throw 'Bridge version mismatch' }
-        if (!$report.verifiedUtc) { $report.verifiedUtc = [datetime]::UtcNow.ToString('o') }
-    }
+    if ($Name -eq 'bridge' -and $report.status -eq 'current' -and
+        (!$report.version -or $report.installedVersion -ne $report.version)) { throw 'Bridge version mismatch' }
     Write-UpdateEvent $Name $report.status $report.version $report.releaseUtc $report.verifiedUtc
     if (!$Apply -and $report.status -in 'pending','available' -and $code -in 0,2) { return }
     if ($code -or $report.status -notin 'current','verified','updated','installed' -or !$report.verifiedUtc) {

@@ -36,10 +36,9 @@ $result = @{status='current'; version='1'; verifiedUtc=[datetime]::UtcNow.ToStri
 if ($name -eq 'bridge') { $result.installedVersion = '1' }
 $code = 0
 if (!$Apply) { $result.status = 'available'; $code = 2 }
-elseif ($name -eq 'bridge' -and $scenario -in 'current','mismatch','unverified') {
-    $result.verifiedUtc = $null
+elseif ($name -eq 'bridge' -and $scenario -in 'mismatch','unverified') {
     $result.installedVersion = if ($scenario -eq 'mismatch') {'0'} else {'1'}
-    if ($scenario -eq 'unverified') { $result.status = 'verified' }
+    if ($scenario -eq 'unverified') { $result.verifiedUtc = $null }
 }
 elseif ($name -eq 'admin_update' -and $scenario -eq 'offline') {
     $result.status = 'failed'; $code = 1
