@@ -48,6 +48,11 @@ function Invoke-Component($Name, $Path) {
     }
     $report = $output -join '' | ConvertFrom-Json
     if (!$report.status) { throw 'Missing result' }
+    # The bridge timestamps swaps only. Its current result checks service state and installed assemblies.
+    if ($Name -eq 'bridge' -and !$code -and $report.status -eq 'current') {
+        if (!$report.version -or $report.installedVersion -ne $report.version) { throw 'Bridge version mismatch' }
+        if (!$report.verifiedUtc) { $report.verifiedUtc = [datetime]::UtcNow.ToString('o') }
+    }
     Write-UpdateEvent $Name $report.status $report.version $report.releaseUtc $report.verifiedUtc
     if ($Apply -and $Name -eq 'windows' -and $code -eq 3010 -and $report.status -eq 'reboot_required') {
         if (Test-Path $restartRecord) {
