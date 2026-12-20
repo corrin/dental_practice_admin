@@ -5069,8 +5069,8 @@
         "security": [
           {
             "oauth2": [
-              "messages:read",
-              "messages:write"
+              "emails:read",
+              "emails:write"
             ]
           },
           {
