@@ -56,7 +56,6 @@ def test_proxy_update(tmp_path: Path, scenario: str, expected: str) -> None:
     "$status $script:running $(Get-Content $exe) $script:stops"
     """
 
-
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
         cwd=Path(__file__).parents[1],

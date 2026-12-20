@@ -2,7 +2,6 @@
 param([switch]$Apply)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-    $global:LASTEXITCODE = -1
 
 function Get-CaddyVersion($Exe) {
     $output = & $Exe version
