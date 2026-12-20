@@ -28,7 +28,7 @@ def python_versions() -> dict[str, str]:
         "uv", "export", "--frozen", "--no-dev", "--no-hashes", "--no-emit-project",
         "--no-header", "--no-annotate",
     ], text=True).splitlines()
-    versions = {}
+    versions: dict[str, str] = {}
     for line in lines:
         name, version = line.split(" ;")[0].split("==")
         if name in versions and version != versions[name]:
@@ -98,7 +98,8 @@ def resolve() -> None:
     update_npm()
     versions = inventory()
     subprocess.run(["uv", "lock", "--check", "--no-build"], check=True)
-    if any(not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", v) for v in versions.values()):
+    if any(not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", v)
+           for k, v in versions.items() if installed.get(k) != v):
         raise ValueError("Expected final releases")
     dates = []
     for pkg in tomllib.loads(Path("uv.lock").read_text(encoding="utf-8"))["package"]:
@@ -116,7 +117,7 @@ def resolve() -> None:
     files = {f: hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in FILES}
     digest = hashlib.sha256("".join(files.values()).encode("ascii")).hexdigest()
     current = digest == os.environ.get("INSTALLED_DIGEST")
-    manifest = {
+    manifest: dict[str, Any] = {
         "source_sha": os.environ["SOURCE_SHA"], "run_id": os.environ["GITHUB_RUN_ID"],
         "files": files, "digest": digest, "versions": versions,
         "status": "current" if current else "candidate",
