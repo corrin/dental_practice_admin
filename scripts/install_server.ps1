@@ -9,6 +9,35 @@ if ($ContactsKey) { $ContactsKey = (Resolve-Path -LiteralPath $ContactsKey).Path
 # The exit code decides: Windows PowerShell 5.1 turns a tool's stderr notice into an error when
 # output is redirected.
 function Run { $ErrorActionPreference = 'Continue'; & $args[0] @($args | Select-Object -Skip 1); if ($LASTEXITCODE) { throw "failed (exit $LASTEXITCODE): $args" } }
+function Install-BridgeUpdater {
+    if (!(Get-Service SMS_Bridge -ErrorAction SilentlyContinue)) { return }
+    $revision = '17e2740ce638a8e240df1034734548631f627ba6'
+    $expected = 'D2AB94B6C0F65DC25F136CDE922DE301041528E780DA5C6473AE617D2F42DBB2'
+    $directory = Join-Path $env:ProgramFiles 'SMS_Bridge_Security'
+    $file = Join-Path $directory 'security_update.ps1'
+    New-Item -ItemType Directory -Force $directory | Out-Null
+    if ((Get-Item $directory).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Bridge updater directory must be local.'
+    }
+    Run icacls $directory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
+    $allowed = 'S-1-5-18', 'S-1-5-32-544'
+    if ((Get-Acl $directory).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) |
+        Where-Object { $_.IdentityReference.Value -notin $allowed }) { throw 'Unexpected bridge updater directory permissions.' }
+    if (Test-Path -LiteralPath $file) {
+        if ((Get-Item $file).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected bridge updater link.' }
+        Run icacls $file /reset
+        if ((Get-FileHash -LiteralPath $file).Hash -eq $expected) { return }
+    }
+    $stage = Join-Path $directory ([guid]::NewGuid().ToString())
+    try {
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 45 -OutFile $stage -Uri "https://raw.githubusercontent.com/corrin/SMS_Bridge/$revision/Scripts/security_update.ps1"
+        if ((Get-FileHash -LiteralPath $stage).Hash -ne $expected) { throw 'Unexpected bridge updater digest.' }
+        if (Test-Path -LiteralPath $file) { [IO.File]::Replace($stage, $file, "$stage.bak") }
+        else { [IO.File]::Move($stage, $file) }
+    } finally {
+        Remove-Item -LiteralPath $stage, "$stage.bak" -ErrorAction SilentlyContinue
+    }
+}
 $root = 'C:\Program Files\DentalPracticeAdmin'
 $updates = Join-Path $env:ProgramFiles 'DentalPracticeUpdates'
 New-Item -ItemType Directory -Force $updates | Out-Null
@@ -215,6 +244,7 @@ if (-not $launcher -or $launcher.Principal.LogonType -ne 'Password' -or -not (Te
 Remove-Item $env:TEMP\winsw.exe
 Remove-Item -Recurse -Force $env:TEMP\chocolatey -ErrorAction SilentlyContinue
 if (Test-Path scripts\security_updates.ps1) {
+    Install-BridgeUpdater
     if (!(Test-Path "$updates\actions.token")) { throw 'Set PATCH_ACTIONS_TOKEN in the installer process for unattended updates.' }
     $ping = ((Get-Content .env | Where-Object { $_ -match '^ADMIN_HEALTHCHECKS_PING_URL=' }) -replace '^ADMIN_HEALTHCHECKS_PING_URL=', '').Trim('"').TrimEnd('/')
     if ($ping -notmatch '^https://hc-ping\.com/[a-zA-Z0-9_-]+$') { throw 'Configure the Healthchecks project ping URL.' }
