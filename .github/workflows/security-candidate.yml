@@ -73,8 +73,9 @@ jobs:
         with:
           name: resolved
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: uv sync --locked --no-build --no-install-project
-      - run: (Resolve-Path src).Path | Set-Content .venv/Lib/site-packages/project.pth
+      - run: uv sync --locked
+      - run: |
+          uv run --no-sync python -c "from importlib.metadata import distribution; d = distribution('dental-practice-admin'); assert d.version and d.locate_file('dental_practice_admin/knowledge/README.md').is_file()"
       - run: uv run --no-sync playwright install chromium
       - run: uv run --no-sync pytest -q
       - run: uv run --no-sync pytest -m e2e -q
