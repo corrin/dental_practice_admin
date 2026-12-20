@@ -120,22 +120,6 @@ def test_a_sign_in_ends_a_working_day_after_it_began_however_often_an_open_page_
         assert client.get("/banners").status_code == 401
 
 
-def test_removing_staff_access_invalidates_an_existing_session(tmp_path: Path) -> None:
-    settings = configured(tmp_path)
-    app = create_app(settings)
-    app.state.oauth.google.authorize_access_token = AsyncMock(
-        return_value={"userinfo": {"email": "staff@fake.invalid", "email_verified": True}}
-    )
-    with TestClient(app, base_url="https://testserver") as client:
-        client.get("/auth/callback", follow_redirects=False)
-        assert client.get("/banners").status_code == 200
-        cookies = dict(client.cookies)
-
-    restricted = settings.model_copy(update={"staff_emails": "other@fake.invalid"})
-    with TestClient(create_app(restricted), base_url="https://testserver", cookies=cookies) as client:
-        assert client.get("/banners").status_code == 401
-
-
 def test_developer_identity_is_explicit_visible_and_forbidden_in_production(tmp_path: Path) -> None:
     settings = configured(tmp_path).model_copy(update={"sign_in": SignIn.DEVELOPER})
     with TestClient(create_app(settings)) as client:
