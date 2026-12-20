@@ -438,7 +438,16 @@ still need follow-up. Staff can review handled messages or undo a mark in the ru
 
 ### Install and upgrade
 
-The security updater uses a dedicated GitHub fine-grained token restricted to
+For automatic credential renewal, install a private GitHub App on only this
+repository and SMS_Bridge with Actions read/write and Contents read. Disable
+webhooks. Give the elevated installer `-GitHubAppDirectory` pointing to a
+private folder with the downloaded key named `github-app.pem` and a
+`github-app.json` containing the numeric `appId` and `installationId`.
+The installer checks token issuance before copying the files. The scheduled
+task uses Git for Windows OpenSSL to request short-lived tokens for each
+adapter. App credentials take precedence over a personal token.
+
+For initial rollout the updater also accepts a GitHub fine-grained token restricted to
 this repository and the SMS Bridge repository, with Actions read/write and
 Contents read. Supply it as `PATCH_ACTIONS_TOKEN` in the elevated installer's
 process environment on first install and rotation. The installer saves it

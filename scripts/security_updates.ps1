@@ -33,7 +33,12 @@ function Invoke-Component($Name, $Path) {
     $key = @{admin='ADMIN_ACTIONS_TOKEN'; bridge='SMS_BRIDGE_ACTIONS_TOKEN'}[$Name]
     try {
         if ($key -and $Apply) {
-            $secret = (Get-Content -LiteralPath (Join-Path $state 'actions.token') -Raw).Trim()
+            if (Test-Path "$state\github-app.json") {
+                . "$PSScriptRoot\github_installation_token.ps1"
+                $secret = New-InstallationToken $state
+            } else {
+                $secret = (Get-Content -LiteralPath (Join-Path $state 'actions.token') -Raw).Trim()
+            }
             [Environment]::SetEnvironmentVariable($key, $secret, 'Process')
         }
         $output = & "$PSHOME\powershell.exe" -NonInteractive -NoProfile -File $Path @options
@@ -113,7 +118,7 @@ function Invoke-UpdateCycle {
         }
     }
     if ($failed) { throw 'One or more updates failed' }
-    Send-UpdateSignal $true
+    if (!(Test-Path $restartRecord)) { Send-UpdateSignal $true }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {

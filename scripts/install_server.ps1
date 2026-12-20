@@ -3,9 +3,10 @@
 # Third-party libraries install only when they changed. Safe to re-run, including after a failure;
 # it stops at the first error and says what it needs. -Ref <commit> installs that commit instead
 # of main, for example to roll back.
-param([string]$Ref = 'origin/main', [string]$ContactsKey)
+param([string]$Ref = 'origin/main', [string]$ContactsKey, [string]$GitHubAppDirectory)
 $ErrorActionPreference = 'Stop'
 if ($ContactsKey) { $ContactsKey = (Resolve-Path -LiteralPath $ContactsKey).Path }
+if ($GitHubAppDirectory) { $GitHubAppDirectory = (Resolve-Path -LiteralPath $GitHubAppDirectory).Path }
 # The exit code decides: Windows PowerShell 5.1 turns a tool's stderr notice into an error when
 # output is redirected.
 function Run { $ErrorActionPreference = 'Continue'; & $args[0] @($args | Select-Object -Skip 1); if ($LASTEXITCODE) { throw "failed (exit $LASTEXITCODE): $args" } }
@@ -142,6 +143,15 @@ if ($ContactsKey -or (Select-String -Path .env -Pattern '^ADMIN_GOOGLE_CONTACTS_
 
 Run git fetch --quiet origin
 $targetCommit = Run git rev-parse --verify "$Ref^{commit}"
+$enableUpdates = Run git ls-tree --name-only $targetCommit -- scripts/security_updates.ps1
+if ($enableUpdates) {
+    if (!$GitHubAppDirectory -and !(Test-Path "$updates\github-app.json") -and !(Test-Path "$updates\actions.token")) {
+        throw 'Supply -GitHubAppDirectory or PATCH_ACTIONS_TOKEN for unattended updates.'
+    }
+    $ping = ((Get-Content .env | Where-Object { $_ -match '^ADMIN_HEALTHCHECKS_PING_URL=' }) -replace '^ADMIN_HEALTHCHECKS_PING_URL=', '').Trim('"').TrimEnd('/')
+    if ($ping -notmatch '^https://hc-ping\.com/[a-zA-Z0-9_-]+$') { throw 'Configure the Healthchecks project ping URL.' }
+    Install-BridgeUpdater
+}
 $preserve = Test-Path "$updates\admin\installed.json"
 if ($preserve) {
     Run powershell.exe -NoProfile -File scripts\admin_update.ps1 -CheckInstall -Ref $targetCommit
@@ -243,11 +253,14 @@ if (-not $launcher -or $launcher.Principal.LogonType -ne 'Password' -or -not (Te
 }
 Remove-Item $env:TEMP\winsw.exe
 Remove-Item -Recurse -Force $env:TEMP\chocolatey -ErrorAction SilentlyContinue
-if (Test-Path scripts\security_updates.ps1) {
-    Install-BridgeUpdater
-    if (!(Test-Path "$updates\actions.token")) { throw 'Set PATCH_ACTIONS_TOKEN in the installer process for unattended updates.' }
-    $ping = ((Get-Content .env | Where-Object { $_ -match '^ADMIN_HEALTHCHECKS_PING_URL=' }) -replace '^ADMIN_HEALTHCHECKS_PING_URL=', '').Trim('"').TrimEnd('/')
-    if ($ping -notmatch '^https://hc-ping\.com/[a-zA-Z0-9_-]+$') { throw 'Configure the Healthchecks project ping URL.' }
+if ($enableUpdates) {
+    if ($GitHubAppDirectory) {
+        . "$root\scripts\github_installation_token.ps1"
+        $null = New-InstallationToken $GitHubAppDirectory
+        foreach ($name in 'github-app.pem','github-app.json') {
+            [IO.File]::WriteAllBytes("$updates\$name", [IO.File]::ReadAllBytes("$GitHubAppDirectory\$name"))
+        }
+    }
     [IO.File]::WriteAllText("$updates\ping.url", "$ping/security-updates")
     $action = New-ScheduledTaskAction -Execute "$PSHOME\powershell.exe" -Argument "-NoProfile -NonInteractive -File ""$root\scripts\security_updates.ps1"" -Apply" -WorkingDirectory $root
     $timer = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)

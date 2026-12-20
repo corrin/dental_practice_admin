@@ -63,6 +63,7 @@ exit $code
     Assert-Deadline '2026-01-01T00:00:00Z' '2026-01-01T01:00:00Z'
     Test-Cycle late -Fails
     Test-Cycle reboot
+    if ($fake.signals.Count) { throw 'Success before restart verification' }
     if ($fake.restarts -ne 1 -or !(Test-Path $restartRecord)) { throw 'Missing restart record' }
     Test-Cycle reboot -Fails
     if ($fake.restarts -ne 1) { throw 'Repeated restart before boot' }
