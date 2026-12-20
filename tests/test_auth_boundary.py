@@ -1,5 +1,6 @@
 """Authentication protects every route, independently of the data and model providers."""
 
+import re
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -52,6 +53,14 @@ def test_every_route_requires_identity_including_new_routes(tmp_path: Path) -> N
         return {"content": "fake-private-data"}
 
     with TestClient(app) as client:
+        public_gets = {"/health", "/auth/login", "/auth/callback"}
+        for template, operations in app.openapi()["paths"].items():
+            path = re.sub(r"\{[^}]+\}", "1", template)
+            for method in operations:
+                if method == "get" and template in public_gets:
+                    continue
+                response = client.request(method, path, follow_redirects=False)
+                assert response.status_code == 401, (method, template)
         for path in ["/", "/chat", f"/runs/{run}", "/future-feature", "/docs", "/openapi.json"]:
             assert client.get(path).status_code == 401
         assert client.post("/chatkit", json={}).status_code == 401
@@ -108,6 +117,22 @@ def test_a_sign_in_ends_a_working_day_after_it_began_however_often_an_open_page_
             assert client.get("/banners").status_code == 200
             clock[0] += 300
         clock[0] += 600
+        assert client.get("/banners").status_code == 401
+
+
+def test_removing_staff_access_invalidates_an_existing_session(tmp_path: Path) -> None:
+    settings = configured(tmp_path)
+    app = create_app(settings)
+    app.state.oauth.google.authorize_access_token = AsyncMock(
+        return_value={"userinfo": {"email": "staff@fake.invalid", "email_verified": True}}
+    )
+    with TestClient(app, base_url="https://testserver") as client:
+        client.get("/auth/callback", follow_redirects=False)
+        assert client.get("/banners").status_code == 200
+        cookies = dict(client.cookies)
+
+    restricted = settings.model_copy(update={"staff_emails": "other@fake.invalid"})
+    with TestClient(create_app(restricted), base_url="https://testserver", cookies=cookies) as client:
         assert client.get("/banners").status_code == 401
 
 
