@@ -13,6 +13,11 @@ param([string]$ReleaseRoot = 'C:\Program Files\DentalPracticeAdmin')
 $ErrorActionPreference = 'Stop'
 
 $python = Join-Path $ReleaseRoot '.venv\Scripts\python.exe'
+# Privileged checks use the installer environment. The service validates its own
+# settings and dependency set as practice-app before reporting healthy.
+if (Test-Path (Join-Path $ReleaseRoot '.baseline-venv')) {
+    $python = Join-Path $ReleaseRoot '.baseline-venv\Scripts\python.exe'
+}
 if (-not (Test-Path -LiteralPath $python)) {
     [Console]::Error.WriteLine("Not ready: no interpreter at $python; run scripts\install_server.ps1.")
     exit 1
