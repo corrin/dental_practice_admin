@@ -81,7 +81,7 @@ def request(path: str, token: str, body: dict[str, Any] | None = None) -> bytes:
     }, data=json.dumps(body).encode() if body else None)
     req.add_unredirected_header("Authorization", "Bearer " + token)
     with urllib.request.urlopen(req, timeout=30) as response:
-        return response.read(4_000_000)
+        return bytes(response.read(4_000_000))
 
 
 def extract(raw: bytes, item: dict[str, Any], source: str, run: str) -> tuple[
@@ -102,3 +102,197 @@ def extract(raw: bytes, item: dict[str, Any], source: str, run: str) -> tuple[
             or manifest["status"] not in {"current", "tested"}):
         raise ValueError("Untested artifact")
     return manifest, files
+
+
+def candidate(source: str, token: str, installed: dict[str, Any]) -> tuple[
+    dict[str, Any], dict[str, bytes]
+] | None:
+    """Poll across ticks so an Actions queue cannot block the other patchers."""
+    pending = STATE / "pending.json"
+    if not pending.exists():
+        inputs = {"source_sha": source, "installed_digest": installed["digest"],
+                  "installed_versions": json.dumps(installed.get("versions", {}))}
+        payload = {"ref": "main", "inputs": inputs}
+        data = request(f"/workflows/{WORKFLOW}/dispatches", token, payload)
+        write_state("pending.json", {"run": int(json.loads(data)["workflow_run_id"])})
+        return None
+    run = str(int(json.loads(pending.read_bytes())["run"]))
+    path = f"/runs/{run}"
+    info = json.loads(request(path, token))
+    if info["status"] != "completed":
+        if time.time() - pending.stat().st_mtime > 2400:
+            pending.unlink()
+            raise TimeoutError("Build deadline")
+        return None
+    pending.unlink()
+    if (info["conclusion"] != "success" or info["event"] != "workflow_dispatch"
+            or info["head_branch"] != "main" or info["path"] != f".github/workflows/{WORKFLOW}"
+            or info["run_attempt"] != 1):
+        raise RuntimeError("Workflow verification failed")
+    items = json.loads(request(f"{path}/artifacts", token))["artifacts"]
+    item, = (a for a in items if a["name"] == f"security-candidate-{source}")
+    raw = request(f"/artifacts/{int(item['id'])}/zip", token)
+    return extract(raw, item, source, run)
+
+
+def stage(files: dict[str, bytes]) -> None:
+    """Prepare both runtimes while the app continues to serve requests."""
+    work = ROOT / ".update"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir()
+    for name in FILES:
+        (work / name).write_bytes(files[name])
+    # A browser revision switch also requires installing the matching browser.
+    key = "node_modules/playwright-core"
+    current = json.loads((ROOT / "package-lock.json").read_bytes())["packages"][key]
+    if json.loads(files["package-lock.json"])["packages"][key] != current:
+        raise RuntimeError("Browser release required")
+    shutil.copyfile(ROOT / "pyproject.toml", work / "pyproject.toml")
+    command("uv", "venv", "--relocatable", "--python", sys.executable, cwd=work)
+    command("uv", "sync", "--frozen", "--no-dev", "--no-build", "--no-install-project", cwd=work)
+    site = work / ".venv/Lib/site-packages"
+    (site / "project.pth").write_text(str(ROOT / "src") + "\n", encoding="utf-8")
+    command("npm.cmd", "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", cwd=work)
+
+
+def service(action: str) -> None:
+    """Wait for the service manager, then verify the backend's readiness."""
+    command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+            f"$ErrorActionPreference='Stop'; {action}-Service {SERVICE}")
+    if action == "Start":
+        for _ in range(40):
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=2) as response:
+                    health = json.load(response)
+                if health["status"] == "ok" and health["principle"] == "production":
+                    return
+            except OSError:
+                pass
+            time.sleep(2)
+        raise RuntimeError("Service unavailable")
+
+
+def launcher(enable: bool) -> None:
+    """Use the scheduler's persisted identity."""
+    if enable:
+        command("schtasks.exe", "/Change", "/TN", TASK, "/Enable")
+    else:
+        command("schtasks.exe", "/Change", "/TN", TASK, "/Disable")
+
+
+def check_ready() -> None:
+    """An administratively disabled launcher must remain disabled."""
+    command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+            "$ErrorActionPreference='Stop'; "
+            "$task=Get-ScheduledTask -TaskPath '\\Dental Practice Admin\\' "
+            "-TaskName 'Task runner';"
+            "if ($task.State -ne 'Ready') {throw 'Launcher unavailable'};"
+            "if ((Get-Service dental-practice-admin).Status -ne 'Running') {throw 'Not ready'}")
+
+
+def restore() -> None:
+    """Recover a partial directory swap, including interruption between renames."""
+    journal = STATE / "swap.json"
+    if not journal.exists():
+        return
+    record = json.loads(journal.read_bytes())
+    if record["phase"] == "swapping":
+        service("Stop")
+        for directory, backup in record["backup"].items():
+            original = ROOT / directory
+            previous = ROOT / backup
+            if previous.exists():
+                if original.exists():
+                    shutil.rmtree(original)
+                previous.rename(original)
+        service("Start")
+    if record["phase"] == "verified":
+        write_state("installed.json", record["manifest"])
+    launcher(True)
+    journal.unlink()
+
+
+def swap(manifest: dict[str, Any]) -> None:
+    """Keep the launcher paused until either release answers its health check."""
+    baseline = ".baseline-venv" if not (ROOT / ".baseline-venv").exists() else ".old-venv"
+    backups = {".venv": baseline, "node_modules": ".old-node"}
+    for prior in backups.values():
+        if (ROOT / prior).exists():
+            shutil.rmtree(ROOT / prior)
+    check_ready()
+    write_state("swap.json", {"phase": "paused"})
+    try:
+        launcher(False)
+        check_idle()
+        write_state("swap.json", {"phase": "swapping", "backup": backups})
+        service("Stop")
+        for directory, backup in backups.items():
+            (ROOT / directory).rename(ROOT / backup)
+            (ROOT / ".update" / directory).rename(ROOT / directory)
+        service("Start")
+        write_state("swap.json", {"phase": "verified", "manifest": manifest})
+    finally:
+        restore()
+
+
+def update(apply: bool, result: dict[str, Any]) -> None:
+    """Never permit an API credential to reach child processes."""
+    token = os.environ.pop("ADMIN_ACTIONS_TOKEN", "")
+    if apply:
+        STATE.mkdir(exist_ok=True)
+        restore()
+    source = git("rev-parse", "HEAD")
+    if git("status", "--porcelain", "--untracked-files=no"):
+        raise RuntimeError("Local changes")
+    installed_file = STATE / "installed.json"
+    installed = (json.loads(installed_file.read_bytes()) if installed_file.exists()
+                 else {"digest": digest({f: (ROOT / f).read_bytes() for f in FILES})})
+    result["version"] = installed["digest"]
+    if not apply:
+        result["status"] = "pending"
+        return
+    if not token:
+        raise ValueError("Missing Actions token")
+    bundle = candidate(source, token, installed)
+    if not bundle:
+        result["status"] = "building"
+        return
+    manifest, files = bundle
+    if installed["digest"] == manifest["digest"]:
+        result["status"] = "current"
+    else:
+        if manifest["status"] != "tested":
+            raise ValueError("Untested change")
+        result.update(version=manifest["digest"], releaseUtc=manifest["releaseUtc"])
+        stage(files)
+        swap(manifest)
+        result["status"] = "verified"
+    result["verifiedUtc"] = datetime.now(UTC).isoformat()
+
+
+def main() -> int:
+    """Return only operational metadata, even when a subprocess fails."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--idle", action="store_true")
+    parser.add_argument("--install")
+    args = parser.parse_args()
+    result: dict[str, Any] = {"status": "failed", "version": None,
+                              "releaseUtc": None, "verifiedUtc": None}
+    try:
+        if args.idle:
+            check_idle()
+            return 0
+        if args.install:
+            check_install(args.install)
+            return 0
+        update(args.apply, result)
+    except Exception as exc:
+        result.update(status="failed", error=type(exc).__name__)
+    print(json.dumps(result))
+    return int(result["status"] == "failed")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

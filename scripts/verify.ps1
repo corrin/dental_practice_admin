@@ -10,6 +10,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $script:Failures = @()
+$checkPython = Join-Path $InstallRoot '.venv\Scripts\python.exe'
+if (Test-Path (Join-Path $InstallRoot '.baseline-venv')) {
+    $checkPython = Join-Path $InstallRoot '.baseline-venv\Scripts\python.exe'
+}
 function Check {
     param([string]$Name, [scriptblock]$Test)
     try {
@@ -70,7 +74,7 @@ Check 'Application schedule launcher is configured for unattended execution' {
         $action.Arguments -ne '-m dental_practice_admin.schedules') {
         throw 'task does not invoke the installed due-task runner'
     }
-    $pollSeconds = & $expected -c 'from dental_practice_admin.schedules import POLL_SECONDS; print(POLL_SECONDS)'
+    $pollSeconds = & $checkPython -c 'from dental_practice_admin.schedules import POLL_SECONDS; print(POLL_SECONDS)'
     if ($LASTEXITCODE -ne 0) { throw 'cannot read installed polling interval' }
     if ($task.Triggers.Count -ne 1 -or [System.Xml.XmlConvert]::ToTimeSpan($task.Triggers[0].Repetition.Interval).TotalSeconds -ne [int]$pollSeconds) {
         throw 'launcher repetition does not match the application polling interval'
@@ -82,9 +86,8 @@ Check 'Application schedule launcher is configured for unattended execution' {
     'registered action and last scheduler outcome verified'
 }
 Check 'Application has checked its schedules recently' {
-    $python = Join-Path $InstallRoot '.venv\Scripts\python.exe'
     $audit = Join-Path $DataRoot 'production\audits\launcher.jsonl'
-    & $python "$PSScriptRoot\check_runner.py" $audit
+    & $checkPython "$PSScriptRoot\check_runner.py" $audit
     if ($LASTEXITCODE -ne 0) { throw 'no recent successful scheduler check' }
 }
 if ($script:Failures.Count) { exit 1 }
