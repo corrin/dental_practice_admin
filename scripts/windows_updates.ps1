@@ -23,36 +23,62 @@ function Find-SecurityUpdate($Session) {
     }
 }
 
-$session = New-Object -ComObject Microsoft.Update.Session
-$pending = @(Find-SecurityUpdate $session)
-foreach ($update in $pending) {
-    [ordered]@{
-        id = $update.Identity.UpdateID
-        revision = $update.Identity.RevisionNumber
-        publishedUtc = [datetime]::SpecifyKind($update.LastDeploymentChangeTime, 'Utc').ToString('o')
-        kb = @($update.KBArticleIDs)
-    } | ConvertTo-Json -Compress
-}
-if (!$Apply -or !$pending.Count) { exit 0 }
-
-$batch = New-Object -ComObject Microsoft.Update.UpdateColl
-foreach ($update in $pending) {
-    if ($update.IsHidden -or !$update.EulaAccepted -or $update.InstallationBehavior.CanRequestUserInput) {
-        throw "Windows update requires review: $($update.Identity.UpdateID)"
+function Install-SecurityUpdate($Session, $Pending) {
+    $batch = New-Object -ComObject Microsoft.Update.UpdateColl
+    foreach ($update in $pending) {
+        if ($update.IsHidden -or !$update.EulaAccepted -or $update.InstallationBehavior.CanRequestUserInput) {
+            throw "Windows update requires review: $($update.Identity.UpdateID)"
+        }
+        [void]$batch.Add($update)
     }
-    [void]$batch.Add($update)
-}
-$downloader = $session.CreateUpdateDownloader()
-$downloader.Updates = $batch
-$result = $downloader.Download()
-if ($result.ResultCode -ne 2) { throw "Incomplete Windows Update download: $($result.ResultCode)" }
+    $downloader = $session.CreateUpdateDownloader()
+    $downloader.Updates = $batch
+    $result = $downloader.Download()
+    if ($result.ResultCode -ne 2) { throw "Incomplete Windows Update download: $($result.ResultCode)" }
 
-$installer = $session.CreateUpdateInstaller()
-$installer.AllowSourcePrompts = $false
-$installer.ForceQuiet = $true
-$installer.Updates = $batch
-$result = $installer.Install()
-if ($result.ResultCode -ne 2) { throw "Incomplete Windows Update installation: $($result.ResultCode)" }
-if ($result.RebootRequired) { exit 3010 }
-if (@(Find-SecurityUpdate $session).Count) { throw 'Security updates still pending after installation' }
+    $installer = $session.CreateUpdateInstaller()
+    $installer.AllowSourcePrompts = $false
+    $installer.ForceQuiet = $true
+    $installer.Updates = $batch
+    $result = $installer.Install()
+    if ($result.ResultCode -ne 2) { throw "Incomplete Windows Update installation: $($result.ResultCode)" }
+    if ($result.RebootRequired) { return $true }
+    if (@(Find-SecurityUpdate $session).Count) { throw 'Security updates still pending after installation' }
+    return $false
+}
+
+$report = [ordered]@{
+    status = 'failed'
+    releaseUtc = $null
+    kb = @()
+    version = ''
+    verifiedUtc = $null
+}
+try {
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $pending = @(Find-SecurityUpdate $session)
+    if ($pending.Count) {
+        $first = $pending | Sort-Object LastDeploymentChangeTime | Select-Object -First 1
+        $report.releaseUtc = [datetime]::SpecifyKind($first.LastDeploymentChangeTime, 'Utc').ToString('o')
+        $report.kb = @($pending | ForEach-Object { $_.KBArticleIDs })
+        $report.version = ($pending | ForEach-Object {
+            "$($_.Identity.UpdateID):$($_.Identity.RevisionNumber)"
+        }) -join ','
+        if (!$Apply) { $report.status = 'pending' }
+        elseif (Install-SecurityUpdate $session $pending) { $report.status = 'reboot_required' }
+        else { $report.status = 'installed' }
+    } else { $report.status = 'current' }
+    if ($report.status -in 'installed', 'current') { $report.verifiedUtc = [datetime]::UtcNow.ToString('o') }
+} catch {
+    $message = $_.Exception.Message
+    if ($message -match '^(Incomplete Windows Update|Windows update requires review|Security updates still pending)') {
+        $report.error = $message
+    } else {
+        $report.error = 'WUA error 0x{0:X8}' -f $_.Exception.GetBaseException().HResult
+    }
+    $report.status = 'failed'
+}
+$report | ConvertTo-Json -Compress
+if ($report.status -eq 'failed') { exit 1 }
+if ($report.status -eq 'reboot_required') { exit 3010 }
 exit 0
