@@ -35,6 +35,12 @@ that uses them, and entries link to that code rather than restating them.
 
 Record field names, selectors and meanings only. Never record values from patient records.
 
+Web build check (production public page, 2026-12-21). Two reads of the production page with
+`check_web_build` identified `main.9a1efe52041ea4f7.js`. With an isolated database the first
+read cleared the prior release's warning and the second kept it clear.
+`tests/test_web_build.py` exercises this for each accepted build and checks that an
+unrecognised build still warns staff.
+
 ## Which way to change Principle data
 
 Write through the REST API. It applies Principle's own handling and stamps `updatedAt` and
