@@ -1,13 +1,14 @@
 """Authentication protects every route, independently of the data and model providers."""
 
+import json
 import re
 from pathlib import Path
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from starlette.responses import RedirectResponse
 
 from dental_practice_admin import auth
 from dental_practice_admin.app import create_app
@@ -40,6 +41,11 @@ def configured(tmp_path: Path, environment: Environment = Environment.FAKE) -> S
     )
 
 
+def decisions(log: pytest.LogCaptureFixture) -> list[dict[str, object]]:
+    return [json.loads(line.removeprefix("security ")) for line in log.messages
+            if line.startswith("security ")]
+
+
 def test_every_route_requires_identity_including_new_routes(tmp_path: Path) -> None:
     settings = configured(tmp_path)
     store = Storage(settings.database_path)
@@ -48,9 +54,11 @@ def test_every_route_requires_identity_including_new_routes(tmp_path: Path) -> N
     store.close()
     app = create_app(settings)
 
-    @app.get("/future-feature")
-    def future_feature() -> dict[str, str]:
-        return {"content": "fake-private-data"}
+    writes = []
+
+    @app.post("/future-feature", include_in_schema=False)
+    def future_feature(payload: dict[str, str]) -> None:
+        writes.append(payload)
 
     with TestClient(app) as client:
         public_gets = {"/health", "/auth/login", "/auth/callback"}
@@ -61,8 +69,11 @@ def test_every_route_requires_identity_including_new_routes(tmp_path: Path) -> N
                     continue
                 response = client.request(method, path, follow_redirects=False)
                 assert response.status_code == 401, (method, template)
-        for path in ["/", "/chat", f"/runs/{run}", "/future-feature", "/docs", "/openapi.json"]:
+        for path in ["/", "/chat", f"/runs/{run}", "/docs", "/openapi.json", "/redoc"]:
             assert client.get(path).status_code == 401
+        assert client.post("/future-feature", json={"note": "synthetic"}).status_code == 401
+        assert client.post("/future-feature", content=b"invalid json").status_code == 401
+        assert not writes
         assert client.post("/chatkit", json={}).status_code == 401
         assert client.post("/health").status_code == 401
         assert client.get("/auth/logout").status_code == 401
@@ -79,14 +90,14 @@ def test_every_route_requires_identity_including_new_routes(tmp_path: Path) -> N
 
 @pytest.mark.parametrize("environment", list(Environment))
 def test_google_login_works_independently_of_principle(
-    tmp_path: Path, environment: Environment
+    tmp_path: Path, environment: Environment, caplog: pytest.LogCaptureFixture
 ) -> None:
     app = create_app(configured(tmp_path, environment))
     google = app.state.oauth.google
-    google.authorize_redirect = AsyncMock(
-        return_value=RedirectResponse("https://accounts.google.com")
+    google.load_server_metadata = AsyncMock(
+        return_value={"authorization_endpoint": "https://accounts.fake.invalid/authorize"}
     )
-    google.authorize_access_token = AsyncMock(
+    google.fetch_access_token = AsyncMock(
         return_value={
             "userinfo": {
                 "email": "staff@fake.invalid",
@@ -96,8 +107,19 @@ def test_google_login_works_independently_of_principle(
         }
     )
     with TestClient(app, base_url="https://testserver") as client:
-        assert client.get("/auth/login", follow_redirects=False).status_code == 307
-        assert client.get("/auth/callback", follow_redirects=False).status_code == 307
+        login = client.get("/auth/login", follow_redirects=False)
+        state, = parse_qs(urlsplit(login.headers["location"]).query)["state"]
+        params = {"state": state, "code": "synthetic"}
+        with TestClient(app, base_url="https://testserver") as other:
+            assert other.get("/auth/callback", params=params).status_code == 400
+            event, = decisions(caplog)
+            assert event["reason"] == "google_sign_in_failed"
+            assert event["error"] == "MismatchingStateError"
+            assert state not in str(event) and "synthetic" not in str(event)
+            google.fetch_access_token.assert_not_awaited()
+            assert other.get("/").status_code == 401
+        callback = client.get("/auth/callback", params=params, follow_redirects=False)
+        assert callback.status_code == 307
         assert client.get("/").status_code == 200
         assert client.get("/auth/logout", follow_redirects=False).status_code == 307
         assert client.get("/").status_code == 401
@@ -148,7 +170,7 @@ def test_settings_do_not_change_until_restart(
     "email,verified", [("outsider@fake.invalid", True), ("staff@fake.invalid", False)]
 )
 def test_google_identity_must_be_verified_and_allowed(
-    tmp_path: Path, email: str, verified: bool
+    tmp_path: Path, email: str, verified: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
     app = create_app(configured(tmp_path))
     app.state.oauth.google.authorize_access_token = AsyncMock(
@@ -159,6 +181,36 @@ def test_google_identity_must_be_verified_and_allowed(
     with TestClient(app, base_url="https://testserver") as client:
         assert client.get("/auth/callback").status_code == 403
         assert client.get("/").status_code == 401
+        refusal, anonymous = decisions(caplog)
+        assert refusal["reason"] == ("account_not_allowed" if verified else "email_unverified")
+        assert refusal["claimed_email"] == email
+        assert anonymous["reason"] == "sign_in_required"
+
+
+def test_audit_distinguishes_session_and_handler_failures(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    app = create_app(configured(tmp_path))
+    app.state.oauth.google.authorize_access_token = AsyncMock(return_value={"userinfo": {
+        "email": "staff@fake.invalid", "email_verified": True}})
+
+    @app.get("/example/{item}")
+    def broken(item: str) -> None:
+        raise RuntimeError(item)
+
+    with TestClient(app, base_url="https://testserver", raise_server_exceptions=False) as client:
+        client.cookies.set("session", "invalid-cookie")
+        assert client.get("/").status_code == 401
+        client.cookies.clear()
+        assert client.get("/auth/callback", follow_redirects=False).status_code == 307
+        assert client.get("/unknown").status_code == 404
+        assert client.get("/example/private-value").status_code == 500
+    session, missing, failed = decisions(caplog)
+    assert session["reason"] == "session_rejected" and session["ip"] == "testclient"
+    assert missing["reason"] == "authenticated_request_failed" and missing["status"] == 404
+    assert failed["account"] == "staff@fake.invalid" and failed["path"] == "/example/{item}"
+    assert failed["error"] == "RuntimeError"
+    assert "private-value" not in str(failed) and "invalid-cookie" not in str(session)
 
 
 def test_staff_pages_are_never_kept_by_the_browser(tmp_path: Path) -> None:

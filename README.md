@@ -442,8 +442,14 @@ The Security updates task checks public releases every 15 minutes and at
 startup. It verifies Admin provenance with GitHub CLI, checks the installed
 SMS Bridge when present and uses Chocolatey for Caddy and weekly tool
 updates. Windows handles its own updates. No GitHub token is required.
-Configure the security-updates Healthchecks monitor for a 15-minute period
-and ten minutes of grace. On failure, check the monthly logs in
+Configure Healthchecks with a 15-minute period and ten minutes of grace
+for `security-updates`, `google-refusals` and, when using SMS Bridge,
+`sms-handoff`. Each run checks the last 30 minutes for five or more
+verified Google sign-ins denied by the allowlist or any failed handoff
+of a signed webhook. Only check status is sent. A recovery means the
+threshold cleared, so verify any affected messages in the Bridge log.
+Review Google decisions in the Admin service error log under ProgramData.
+On update failure, check the monthly logs in
 DentalPracticeUpdates under Program Files and verify the affected service.
 An alert can mean a missed one-hour target even after a successful install.
 

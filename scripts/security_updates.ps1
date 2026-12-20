@@ -16,15 +16,45 @@ function Write-UpdateEvent($Component, $Status, $Version, $Release, $Verified) {
     }
 }
 
-function Send-UpdateSignal([bool]$Healthy) {
+function Send-UpdateSignal([bool]$Healthy, $Check='security-updates') {
     if (!$Apply) { return }
     $ping = (Get-Content -LiteralPath (Join-Path $state 'ping.url') -Raw).Trim()
     if ($ping -notmatch '^https://hc-ping\.com/[a-zA-Z0-9_-]+/security-updates$') {
         throw 'Invalid update check address'
     }
+    $ping = $ping -replace 'security-updates$', $Check
     if (!$Healthy) { $ping += '/fail' }
     try { Invoke-WebRequest -UseBasicParsing -Uri $ping -Method Post -TimeoutSec 10 -MaximumRedirection 0 | Out-Null }
     catch { throw 'Update heartbeat unavailable' }
+}
+
+function Read-AuditEvents($Directory, $Filter, $Pattern, $Since) {
+    $logs = Get-ChildItem $Directory -Filter $Filter -File
+    if (!$logs) { throw "Missing audit logs for $Filter" }
+    foreach ($file in $logs) {
+        if ($file.LastWriteTimeUtc -lt $Since.UtcDateTime) { continue }
+        # Logging and rotation must continue while we read.
+        $stream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite,Delete')
+        try {
+            $reader = [IO.StreamReader]::new($stream)
+            while ($null -ne ($line = $reader.ReadLine())) {
+                if ($line -match $Pattern) { ($line -replace '^security ', '') | ConvertFrom-Json }
+            }
+        } finally { $stream.Dispose() }
+    }
+}
+
+function Send-AuditSignals($Root, $HasBridge) {
+    # Overlap consecutive checks to cover rotation, midnight and delayed starts.
+    $since = [datetimeoffset]::UtcNow.AddMinutes(-30)
+    $refused = @(Read-AuditEvents "$Root\DentalPracticeAdmin\logs" 'dental-practice-admin*err.log*' '^security .*"account_not_allowed"' $since |
+        Where-Object { $_.reason -eq 'account_not_allowed' -and [datetimeoffset]$_.utc -ge $since })
+    Send-UpdateSignal ($refused.Count -lt 5) 'google-refusals'
+    if (!$HasBridge) { return }
+    $failures = Read-AuditEvents "$Root\SMS_Bridge\od_logs" 'SMS_Log_*.log' '"(Principle|SmsGate)WebhookFailed"' $since |
+        Where-Object { $_.EventType -in 'PrincipleWebhookFailed','SmsGateWebhookFailed' -and
+                       [datetimeoffset]$_.Timestamp -ge $since }
+    Send-UpdateSignal (!$failures) 'sms-handoff'
 }
 
 function Invoke-Component($Name, $Path) {
@@ -69,6 +99,7 @@ function Invoke-UpdateCycle {
             Write-UpdateEvent $item.component $item.status $item.version $null ([datetime]::UtcNow.ToString('o'))
         }
         Send-UpdateSignal (!$failed)
+        Send-AuditSignals $env:ProgramData ($components.ContainsKey('bridge'))
     }
     if ($failed) { throw 'One or more updates failed' }
 }

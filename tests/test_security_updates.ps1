@@ -53,6 +53,29 @@ exit $code
     if ($fake.signals.Count -or (Get-Content "$sandbox\calls" | Where-Object {$_ -like '*/True'}) -or
         (Test-Path "$sandbox\updates-*.jsonl")) { throw 'Dry run applied changes' }
     $Apply = $true
+    $adminLogs = New-Item -ItemType Directory -Path "$sandbox\DentalPracticeAdmin\logs" -Force
+    $smsLogs = New-Item -ItemType Directory -Path "$sandbox\SMS_Bridge\od_logs" -Force
+    $now = [datetimeoffset]::UtcNow.ToString('o')
+    $old = [datetimeoffset]::UtcNow.AddMinutes(-31).ToString('o')
+    $refusal = 'security {"reason":"account_not_allowed","utc":"' + $now + '"}'
+    $failure = '{"EventType":"PrincipleWebhookFailed","Timestamp":"' + $now + '"}'
+    $adminFile = "$adminLogs\dental-practice-admin.err.log"
+    $smsFile = "$smsLogs\SMS_Log_today.log"
+    @($refusal) * 4 | Set-Content $adminFile
+    Add-Content $adminFile @($refusal.Replace($now,$old),$refusal.Replace('account_not_allowed','sign_in_required'))
+    Set-Content $smsFile @($failure.Replace($now,$old),$failure.Replace('PrincipleWebhookFailed','SmsGateWebhookRejected'))
+    Send-AuditSignals $sandbox $true
+    Set-Content "$adminLogs\dental-practice-admin.0.err.log" $refusal
+    Set-Content "$smsLogs\SMS_Log_yesterday.log" $failure
+    Send-AuditSignals $sandbox $true
+    Set-Content "$smsLogs\SMS_Log_yesterday.log" $failure.Replace('Principle','SmsGate')
+    Clear-Content $adminFile
+    Send-AuditSignals $sandbox $true
+    Clear-Content "$smsLogs\SMS_Log_yesterday.log"
+    Send-AuditSignals $sandbox $true
+    $expected = 'google-refusals sms-handoff google-refusals/fail sms-handoff/fail google-refusals sms-handoff/fail google-refusals sms-handoff'
+    if (($fake.signals -replace '^https://hc-ping.com/fake/' -join ' ') -ne $expected) { throw 'Wrong audit signals' }
+    function Send-AuditSignals {}
     Test-Cycle current
     $reported = Get-Content "$sandbox\updates-*.jsonl" | ConvertFrom-Json | Where-Object component -eq 'bridge'
     if (!$reported.verifiedUtc) { throw 'Missing bridge observation time' }
@@ -69,6 +92,10 @@ exit $code
     }
     'Coordinator scenarios passed'
 } finally {
+    foreach ($folder in 'DentalPracticeAdmin','SMS_Bridge') {
+        $path = Join-Path $sandbox $folder
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+    }
     Get-ChildItem -LiteralPath $sandbox -File | Remove-Item
     Remove-Item -LiteralPath $sandbox
 }
