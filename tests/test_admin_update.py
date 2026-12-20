@@ -1,8 +1,8 @@
-import hashlib
 import importlib.metadata
 import io
 import json
 import sqlite3
+import subprocess
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -93,61 +93,104 @@ def test_restart_after_partial_swap_is_repeatable(tmp_path: Path, host: list[str
     assert host == ["Stop", "Start", "True"]
 
 
-@pytest.mark.parametrize("change", ["ok", "source", "run", "artifact", "file", "status"])
-def test_only_expected_artifact_is_accepted(change: str) -> None:
+@pytest.fixture
+def release(host: list[str], monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     files = {name: name.encode() for name in updater.FILES}
-    manifest = {"status": "tested", "digest": updater.digest(files), "source_sha": "abc",
-                "run_id": "15"}
-    if change == "file":
-        files["uv.lock"] = b"modified"
-    if change == "status":
-        manifest["status"] = "candidate"
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        for name, data in files.items():
-            archive.writestr(name, data)
-        archive.writestr("manifest.json", json.dumps(manifest))
-    raw = buffer.getvalue()
-    item = {"digest": "sha256:" + hashlib.sha256(raw).hexdigest()}
-    if change == "ok":
-        assert updater.extract(raw, item, "abc", "15") == (manifest, files)
-    else:
-        with pytest.raises(ValueError):
-            updater.extract(raw + b"x" if change == "artifact" else raw, item,
-                            "bad" if change == "source" else "abc",
-                            "16" if change == "run" else "15")
+    metadata: dict[str, Any] = {
+        "status": "tested", "digest": updater.digest(files), "source_sha": "a" * 40,
+        "run_id": "15", "app_tree": "src", "pyproject_sha": "pyproject.toml",
+        "versions": {"py:example": "2.0"}, "releaseUtc": "2026-01-01T00:00:00Z",
+    }
+
+    def download(url: str) -> bytes:
+        if url.endswith(".jsonl"):
+            return b"signed"
+        if url.endswith(".zip"):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                for name, data in files.items():
+                    archive.writestr(name, data)
+                archive.writestr("manifest.json", json.dumps(metadata))
+            return buffer.getvalue()
+        return json.dumps([{"tag_name": f"admin-deps-{run}", "draft": False,
+                            "prerelease": False, "immutable": True} for run in [9, 15]]).encode()
+
+    def verify(*args: str) -> str:
+        assert args[:3] == ("gh", "attestation", "verify")
+        assert args[4] == "--bundle" and Path(args[5]).read_bytes() == b"signed"
+        assert args[6:] == ("--repo", updater.REPO, "--signer-workflow", updater.WORKFLOW,
+                            "--deny-self-hosted-runners", "--source-ref", "refs/heads/main",
+                            "--source-digest", "a" * 40)
+        return ""
+
+    monkeypatch.setattr(updater, "download", download)
+    monkeypatch.setattr(updater, "command", verify)
+    monkeypatch.setattr(updater, "git", lambda *args: args[-1].partition(":")[2])
+    return metadata
 
 
-@pytest.mark.parametrize("changed", ["", "security-candidate.yml", "security_candidate.py"])
-def test_only_installed_build_instructions_are_trusted(
-    monkeypatch: pytest.MonkeyPatch, changed: str
+@pytest.mark.parametrize("field", ["source_sha", "run_id", "digest", "status", "app_tree",
+                                   "pyproject_sha"])
+def test_release_cannot_change_application_or_identity(release: dict[str, Any], field: str) -> None:
+    release[field] = "changed"
+    with pytest.raises(ValueError):
+        updater.candidate({})
+
+
+def test_signature_failure_prevents_install(
+    release: dict[str, Any], monkeypatch: pytest.MonkeyPatch, host: list[str]
 ) -> None:
-    def remote(path: str, token: str) -> bytes:
-        assert path.endswith("?ref=" + "a" * 40)
-        sha = "different" if changed and changed in path else "installed"
-        return json.dumps({"type": "file", "sha": sha}).encode()
+    def reject(*args: str) -> None:
+        raise RuntimeError("Signature rejected")
 
-    monkeypatch.setattr(updater, "request", remote)
-    monkeypatch.setattr(updater, "git", lambda *args: "installed")
-    if changed:
-        with pytest.raises(ValueError, match="Unapproved"):
-            updater.verify_builder("a" * 40, "example")
-    else:
-        updater.verify_builder("a" * 40, "example")
+    monkeypatch.setattr(updater, "command", reject)
+    with pytest.raises(RuntimeError, match="Signature"):
+        updater.candidate({})
+    assert not host
 
 
-def test_workflow_dispatch_waits_for_tests(
+def test_release_and_version_downgrades_fail(release: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="rollback"):
+        updater.candidate({"release_id": 16})
+    with pytest.raises(ValueError, match="downgrade"):
+        updater.candidate({"versions": {"py:example": "2.1"}})
+
+
+def test_legacy_baseline_and_dev_only_changes_need_no_restart(
+    release: dict[str, Any], host: list[str]
+) -> None:
+    prior = {"run_id": "123456", "versions": release["versions"], "digest": "deployed"}
+    updater.write_state("installed.json", prior)
+    release["releaseUtc"] = None
+    for _ in range(2):
+        result: dict[str, Any] = {}
+        updater.update(True, result)
+        assert result["status"] == "current" and result["version"] == "deployed"
+    recorded = json.loads((updater.STATE / "installed.json").read_bytes())
+    assert recorded == {**prior, "release_id": 15}
+    assert not host
+
+
+def test_runtime_change_requires_publication_time(
+    release: dict[str, Any], host: list[str]
+) -> None:
+    updater.write_state("installed.json", {"versions": {"py:example": "1.0"}, "digest": "old"})
+    release["releaseUtc"] = None
+    with pytest.raises(ValueError, match="release time"):
+        updater.update(True, {})
+    assert not host
+
+
+def test_installer_allows_exact_baseline_sync(
     host: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls: list[str] = []
-
-    def fake(path: str, token: str, data: Any = None) -> bytes:
-        calls.append(path)
-        if data:
-            return b'{"workflow_run_id": 123}'
-        return b'{"status":"in_progress"}'
-
-    monkeypatch.setattr(updater, "request", fake)
-    for _ in range(2):
-        assert updater.candidate("abc", "example", {"digest": "hash"}) is None
-    assert calls == ["/workflows/security-candidate.yml/dispatches", "/runs/123"]
+    monkeypatch.setattr(updater, "git", lambda *args: "uv.lock" if "uv.lock" in args else "")
+    blobs = dict.fromkeys(updater.FILES, b"line\n")
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: b"line\n")
+    installed = {"source_sha": "a" * 40, "digest": updater.digest(blobs)}
+    updater.write_state("installed.json", installed)
+    with pytest.raises(RuntimeError, match="replace"):
+        updater.check_install("b" * 40)
+    blobs.update({"package-lock.json": b"line\r\n", "package.json": b"line\r\n"})
+    updater.write_state("installed.json", {**installed, "digest": updater.digest(blobs)})
+    updater.check_install("b" * 40)
