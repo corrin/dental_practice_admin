@@ -4,12 +4,12 @@ import argparse
 import hashlib
 import io
 import json
-import os
 import re
 import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import zipfile
@@ -20,8 +20,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT.parent / "DentalPracticeUpdates" / "admin"
 FILES = ("uv.lock", "package-lock.json", "package.json")
-WORKFLOW = "security-candidate.yml"
-API = "https://api.github.com/repos/corrin/dental_practice_admin"
+REPO = "corrin/dental_practice_admin"
+WORKFLOW = f"{REPO}/.github/workflows/publish-dependencies.yml"
 SERVICE = "dental-practice-admin"
 TASK = r"\Dental Practice Admin\Task runner"
 
@@ -69,28 +69,39 @@ def check_install(target: str) -> None:
     if not re.fullmatch("[a-f0-9]{40}", target):
         raise ValueError("Expected full commit")
     installed = json.loads((STATE / "installed.json").read_bytes())
-    if git("diff", "--name-only", installed["source_sha"], target, "--",
-           *FILES, "pyproject.toml") or (STATE / "swap.json").exists():
+    base = installed.get("installed_sha", installed["source_sha"])
+    if (STATE / "swap.json").exists() or git("diff", "--name-only", base, target,
+                                           "--", "pyproject.toml"):
         raise RuntimeError("Reconcile installed security updates with the new release")
+    if (git("diff", "--name-only", base, target, "--", *FILES)
+            and baseline_digest(target) != installed["digest"]):
+        raise RuntimeError("Release would replace the patched dependency set")
 
 
-def request(path: str, token: str, body: dict[str, Any] | None = None) -> bytes:
-    """GitHub redirects artifact downloads to a signed URL without credentials."""
-    endpoint = path if path.startswith("/contents/") else "/actions" + path
-    req = urllib.request.Request(API + endpoint, headers={
-        "X-GitHub-Api-Version": "2026-03-10", "Content-Type": "application/json",
-    }, data=json.dumps(body).encode() if body else None)
-    req.add_unredirected_header("Authorization", "Bearer " + token)
+def baseline_digest(commit: str) -> str:
+    """Uv writes LF. Windows npm output has CRLF. Git stores both as LF blobs."""
+    files = {}
+    for name in FILES:
+        blob = subprocess.check_output(
+            ["git", "-c", f"safe.directory={ROOT.as_posix()}", "show", f"{commit}:{name}"],
+            cwd=ROOT, timeout=30, stderr=subprocess.PIPE,
+        )
+        files[name] = blob if name == "uv.lock" else blob.replace(b"\n", b"\r\n")
+    return digest(files)
+
+
+def download(url: str) -> bytes:
+    """Fetch bounded public release metadata and assets without credentials."""
+    req = urllib.request.Request(url, headers={"User-Agent": "dental-practice-admin"})
     with urllib.request.urlopen(req, timeout=30) as response:
-        return bytes(response.read(4_000_000))
+        data = bytes(response.read(4_000_001))
+        if len(data) > 4_000_000:
+            raise ValueError("Oversized release")
+        return data
 
 
-def extract(raw: bytes, item: dict[str, Any], source: str, run: str) -> tuple[
-    dict[str, Any], dict[str, bytes]
-]:
-    """Only consume the four files tied to the selected successful run."""
-    if item["digest"] != "sha256:" + hashlib.sha256(raw).hexdigest():
-        raise ValueError("Artifact digest")
+def extract(raw: bytes, run: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+    """Accept only lock files. No archive paths are written to disk."""
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         if sorted(archive.namelist()) != sorted((*FILES, "manifest.json")) or any(
             f.file_size > 4_000_000 for f in archive.infolist()
@@ -98,53 +109,46 @@ def extract(raw: bytes, item: dict[str, Any], source: str, run: str) -> tuple[
             raise ValueError("Unexpected archive")
         manifest = json.loads(archive.read("manifest.json"))
         files = {name: archive.read(name) for name in FILES}
-    if (manifest["source_sha"] != source or manifest["run_id"] != run
-            or manifest["digest"] != digest(files)
-            or manifest["status"] not in {"current", "tested"}):
+    if (manifest["run_id"] != run or manifest["digest"] != digest(files)
+            or manifest["status"] != "tested" or not manifest["versions"]
+            or not re.fullmatch("[0-9a-f]{40}", manifest["source_sha"])):
         raise ValueError("Untested artifact")
     return manifest, files
 
 
-def verify_builder(commit: str, token: str) -> None:
-    """Only the installed release can grant trust to new build instructions."""
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        raise ValueError("Invalid workflow commit")
-    for path in (f".github/workflows/{WORKFLOW}", "scripts/security_candidate.py"):
-        item = json.loads(request(f"/contents/{path}?ref={commit}", token))
-        if item["type"] != "file" or item["sha"] != git("rev-parse", f"HEAD:{path}"):
-            raise ValueError("Unapproved build instructions")
-
-
-def candidate(source: str, token: str, installed: dict[str, Any]) -> tuple[
-    dict[str, Any], dict[str, bytes]
-] | None:
-    """Poll across ticks so an Actions queue cannot block the other patchers."""
-    pending = STATE / "pending.json"
-    if not pending.exists():
-        inputs = {"source_sha": source, "installed_digest": installed["digest"],
-                  "installed_versions": json.dumps(installed.get("versions", {}))}
-        payload = {"ref": "main", "inputs": inputs}
-        data = request(f"/workflows/{WORKFLOW}/dispatches", token, payload)
-        write_state("pending.json", {"run": int(json.loads(data)["workflow_run_id"])})
+def candidate(installed: dict[str, Any]) -> tuple[dict[str, Any], dict[str, bytes]] | None:
+    """Trust only immutable releases signed by this repository's main workflow."""
+    releases = json.loads(download(f"https://api.github.com/repos/{REPO}/releases?per_page=30"))
+    run = max(int(r["tag_name"].removeprefix("admin-deps-")) for r in releases
+              if re.fullmatch("admin-deps-[1-9][0-9]*", r["tag_name"])
+              and not r["draft"] and not r["prerelease"] and r["immutable"])
+    previous = installed.get("release_id", 0)
+    if run < previous:
+        raise ValueError("Release rollback")
+    if run == previous:
         return None
-    run = str(int(json.loads(pending.read_bytes())["run"]))
-    path = f"/runs/{run}"
-    info = json.loads(request(path, token))
-    if info["status"] != "completed":
-        if time.time() - pending.stat().st_mtime > 2400:
-            pending.unlink()
-            raise TimeoutError("Build deadline")
-        return None
-    pending.unlink()
-    if (info["conclusion"] != "success" or info["event"] != "workflow_dispatch"
-            or info["head_branch"] != "main" or info["path"] != f".github/workflows/{WORKFLOW}"
-            or info["run_attempt"] != 1):
-        raise RuntimeError("Workflow verification failed")
-    verify_builder(info["head_sha"], token)
-    items = json.loads(request(f"{path}/artifacts", token))["artifacts"]
-    item, = (a for a in items if a["name"] == f"security-candidate-{source}")
-    raw = request(f"/artifacts/{int(item['id'])}/zip", token)
-    return extract(raw, item, source, run)
+    base = f"https://github.com/{REPO}/releases/download/admin-deps-{run}/admin-deps"
+    raw = download(base + ".zip")
+    manifest, files = extract(raw, str(run))
+    with tempfile.TemporaryDirectory() as temp:
+        archive = Path(temp) / "admin-deps.zip"
+        bundle = archive.with_suffix(".jsonl")
+        archive.write_bytes(raw)
+        bundle.write_bytes(download(base + ".jsonl"))
+        command("gh", "attestation", "verify", str(archive), "--bundle", str(bundle),
+                "--repo", REPO, "--signer-workflow", WORKFLOW, "--deny-self-hosted-runners",
+                "--source-ref", "refs/heads/main", "--source-digest", manifest["source_sha"])
+    if (manifest["app_tree"] != git("rev-parse", "HEAD:src")
+            or manifest["pyproject_sha"] != git("rev-parse", "HEAD:pyproject.toml")):
+        raise ValueError("Incompatible application")
+    versions = manifest["versions"]
+    for name, old in installed.get("versions", {}).items():
+        if (name in versions and versions[name] != old
+                and tuple(map(int, versions[name].split("."))) < tuple(map(int, old.split(".")))):
+            raise ValueError("Package downgrade")
+    manifest["release_id"] = run
+    manifest["installed_sha"] = git("rev-parse", "HEAD")
+    return manifest, files
 
 
 def stage_project(site: Path) -> None:
@@ -258,37 +262,36 @@ def swap(manifest: dict[str, Any]) -> None:
 
 
 def update(apply: bool, result: dict[str, Any]) -> None:
-    """Never permit an API credential to reach child processes."""
-    token = os.environ.pop("ADMIN_ACTIONS_TOKEN", "")
+    """Record the release number independently from legacy workflow IDs."""
     if apply:
         STATE.mkdir(exist_ok=True)
         restore()
-    source = git("rev-parse", "HEAD")
     if git("status", "--porcelain", "--untracked-files=no"):
         raise RuntimeError("Local changes")
     installed_file = STATE / "installed.json"
     installed = (json.loads(installed_file.read_bytes()) if installed_file.exists()
-                 else {"digest": digest({f: (ROOT / f).read_bytes() for f in FILES})})
+                 else {"digest": baseline_digest("HEAD")})
     result["version"] = installed["digest"]
-    if not apply:
-        result["status"] = "pending"
-        return
-    if not token:
-        raise ValueError("Missing Actions token")
-    bundle = candidate(source, token, installed)
-    if not bundle:
-        result["status"] = "building"
-        return
-    manifest, files = bundle
-    if installed["digest"] == manifest["digest"]:
+    bundle = candidate(installed)
+    if bundle:
+        manifest, files = bundle
+        if (manifest["digest"] == installed["digest"]
+                or manifest["versions"] == installed.get("versions")):
+            if apply and installed_file.exists():
+                installed["release_id"] = manifest["release_id"]
+                write_state("installed.json", installed)
+        else:
+            if not manifest["releaseUtc"]:
+                raise ValueError("Missing release time")
+            result.update(version=manifest["digest"], releaseUtc=manifest["releaseUtc"])
+            if not apply:
+                result["status"] = "available"
+                return
+            stage(files)
+            swap(manifest)
+            result["status"] = "verified"
+    if result.get("status") != "verified":
         result["status"] = "current"
-    else:
-        if manifest["status"] != "tested":
-            raise ValueError("Untested change")
-        result.update(version=manifest["digest"], releaseUtc=manifest["releaseUtc"])
-        stage(files)
-        swap(manifest)
-        result["status"] = "verified"
     result["verifiedUtc"] = datetime.now(UTC).isoformat()
 
 
