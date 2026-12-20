@@ -135,6 +135,15 @@ def candidate(source: str, token: str, installed: dict[str, Any]) -> tuple[
     return extract(raw, item, source, run)
 
 
+def stage_project(site: Path) -> None:
+    """Retain package metadata and bundled reference files without running a build as SYSTEM."""
+    installed = ROOT / ".venv/Lib/site-packages"
+    metadata, = installed.glob("dental_practice_admin-*.dist-info")
+    shutil.copytree(metadata, site / metadata.name)
+    shutil.copytree(ROOT / "docs/principle", site / "dental_practice_admin/knowledge")
+    (site / "project.pth").write_text(str(ROOT / "src") + "\n", encoding="utf-8")
+
+
 def stage(files: dict[str, bytes]) -> None:
     """Prepare both runtimes while the app continues to serve requests."""
     work = ROOT / ".update"
@@ -152,7 +161,7 @@ def stage(files: dict[str, bytes]) -> None:
     command("uv", "venv", "--relocatable", "--python", sys.executable, cwd=work)
     command("uv", "sync", "--frozen", "--no-dev", "--no-build", "--no-install-project", cwd=work)
     site = work / ".venv/Lib/site-packages"
-    (site / "project.pth").write_text(str(ROOT / "src") + "\n", encoding="utf-8")
+    stage_project(site)
     command("npm.cmd", "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", cwd=work)
 
 

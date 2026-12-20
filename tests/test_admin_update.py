@@ -1,4 +1,5 @@
 import hashlib
+import importlib.metadata
 import io
 import json
 import sqlite3
@@ -30,6 +31,21 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     db.execute("CREATE TABLE task_runs(outcome TEXT)")
     db.close()
     return actions
+
+
+def test_staged_project_supports_schedules_and_chat(tmp_path: Path, host: list[str]) -> None:
+    info = tmp_path / ".venv/Lib/site-packages/dental_practice_admin-0.1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text("Name: dental-practice-admin\nVersion: 0.1.0\n")
+    docs = tmp_path / "docs/principle"
+    docs.mkdir(parents=True)
+    (docs / "README.md").write_text("reference")
+    site = tmp_path / "site"
+    updater.stage_project(site)
+    package, = importlib.metadata.distributions(path=[str(site)], name="dental-practice-admin")
+    assert package.version == "0.1.0"
+    path = package.locate_file("dental_practice_admin/knowledge/README.md")
+    assert Path(str(path)).read_text() == "reference"
 
 
 def test_idle_check_does_not_interrupt_a_run(tmp_path: Path, host: list[str]) -> None:
