@@ -77,6 +77,7 @@ jobs:
       - run: |
           uv run --no-sync python -c "from importlib.metadata import distribution; d = distribution('dental-practice-admin'); assert d.version and d.locate_file('dental_practice_admin/knowledge/README.md').is_file()"
       - run: uv run --no-sync playwright install chromium
+      - run: node node_modules/playwright-core/cli.js install --no-shell chromium
       - run: uv run --no-sync pytest -q
       - run: uv run --no-sync pytest -m e2e -q
 
