@@ -43,8 +43,15 @@ def test_an_unchecked_build_warns_staff(settings: Settings) -> None:
     assert warning["reason"] == "new_web_build main.0123456789abcdef.js"
 
 
-def test_an_accepted_build_does_not_warn(settings: Settings) -> None:
-    assert check_web_build(settings, serving(page(ACCEPTED))) == ACCEPTED
+@pytest.mark.parametrize("build", sorted(ACCEPTED_WEB_BUILDS))
+def test_an_accepted_build_clears_the_prior_release_warning(settings: Settings, build: str) -> None:
+    store = Storage(settings.database_path)
+    try:
+        store.interface_warning("principleWebBuild", "prior", f"new_web_build {build}")
+    finally:
+        store.close()
+    assert check_web_build(settings, serving(page(build))) == build
+    assert check_web_build(settings, serving(page(build))) == build
     assert warnings(settings) == []
 
 
