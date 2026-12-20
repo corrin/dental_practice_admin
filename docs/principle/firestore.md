@@ -229,3 +229,22 @@ the appointment panel for two of them. Production, 2026-10-10, build `main.8e7a8
 The shared read-only client passed a staging changed-since query and matching count aggregation
 on 2026-10-03, including token renewal. Authentication and rejected-refresh behaviour have
 synthetic coverage in [`test_automation.py`](../../tests/test_automation.py).
+
+## Principle Bridge presence
+
+Verified 20 December 2026 against production main.9a1efe52041ea4f7.js. The bridge
+diagnostics table observes the practice's bridgeDevices collection and displays the
+document's status (active or inactive). Exclude deleted devices. The document ID
+differs from deviceId, which addresses the Realtime Database node under
+/organisations/{organisation}/devices/{deviceId}/status.
+
+A read-only staff login comparison found matching statuses for all five current
+devices. Realtime Database returns status and updatedAt (Unix milliseconds).
+The Firestore document timestamps followed by about a second. Neither timestamp
+is a heartbeat or a history. Presence cannot prove image transfer or rule out
+a delayed disconnect. Monitor the same document the screen uses. This also keeps
+Firebase ID tokens out of query strings.
+
+The production and staging (main.bef72e88df55f39b.js) website configurations
+respectively identify principle-bridge and principle-staging-bridge under
+asia-southeast1.firebasedatabase.app. Only production data was queried.
