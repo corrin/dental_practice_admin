@@ -39,8 +39,14 @@ $name = [IO.Path]::GetFileNameWithoutExtension($PSCommandPath)
 Add-Content "$PSScriptRoot\calls" "$name/$Apply"
 $scenario = Get-Content "$PSScriptRoot\scenario"
 $result = @{status='current'; version='1'; verifiedUtc=[datetime]::UtcNow.ToString('o')}
+if ($name -eq 'bridge') { $result.installedVersion = '1' }
 $code = 0
 if (!$Apply) { $result.status = 'available'; $code = 2 }
+elseif ($name -eq 'bridge' -and $scenario -in 'current','mismatch','unverified') {
+    $result.verifiedUtc = $null
+    $result.installedVersion = if ($scenario -eq 'mismatch') {'0'} else {'1'}
+    if ($scenario -eq 'unverified') { $result.status = 'verified' }
+}
 elseif ($name -eq 'caddy_update' -and $scenario -eq 'offline') {
     $result.status = 'failed'; $code = 1
 } elseif ($name -eq 'bridge' -and $scenario -eq 'late') {
@@ -57,6 +63,11 @@ exit $code
     if ($fake.signals.Count -or (Get-Content "$sandbox\calls" | Where-Object {$_ -like '*/True'}) -or
         (Test-Path "$sandbox\updates-*.jsonl")) { throw 'Dry run applied changes' }
     $Apply = $true
+    Test-Cycle current
+    $reported = Get-Content "$sandbox\updates-*.jsonl" | ConvertFrom-Json | Where-Object component -eq 'bridge'
+    if (!$reported.verifiedUtc) { throw 'Missing bridge observation time' }
+    Test-Cycle mismatch -Fails
+    Test-Cycle unverified -Fails
     Test-Cycle offline -Fails
     $calls = @(Get-Content "$sandbox\calls")
     if ($calls.Count -ne 4 -or $calls -notcontains 'windows_updates/True') { throw 'Failure skipped components' }
