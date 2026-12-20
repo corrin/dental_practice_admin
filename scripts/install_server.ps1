@@ -11,8 +11,8 @@ if ($ContactsKey) { $ContactsKey = (Resolve-Path -LiteralPath $ContactsKey).Path
 function Run { $ErrorActionPreference = 'Continue'; & $args[0] @($args | Select-Object -Skip 1); if ($LASTEXITCODE) { throw "failed (exit $LASTEXITCODE): $args" } }
 function Install-BridgeUpdater {
     if (!(Get-Service SMS_Bridge -ErrorAction SilentlyContinue)) { return }
-    $revision = '17e2740ce638a8e240df1034734548631f627ba6'
-    $expected = 'D2AB94B6C0F65DC25F136CDE922DE301041528E780DA5C6473AE617D2F42DBB2'
+    $revision = '9c13958d07cd9a01e216b6a6fee251ab029e9568'
+    $expected = '71C97C467409DD52AC2ABD5AA5DDC3E1FCAC3F2303A3998F14CC6E56B1D44C00'
     $directory = Join-Path $env:ProgramFiles 'SMS_Bridge_Security'
     $file = Join-Path $directory 'security_update.ps1'
     New-Item -ItemType Directory -Force $directory | Out-Null
