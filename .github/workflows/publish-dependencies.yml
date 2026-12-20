@@ -1,0 +1,62 @@
+name: Dependency release
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [uv.lock, package-lock.json, package.json, pyproject.toml]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: Windows release tests
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14'
+      - run: python -m pip install --only-binary=:all: uv==0.14.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: uv sync --locked
+      - run: uv run --no-sync playwright install chromium
+      - run: node node_modules/playwright-core/cli.js install --no-shell chromium
+      - run: uv run --no-sync pytest -q
+      - run: uv run --no-sync pytest -m e2e -q
+      - run: git diff --exit-code HEAD -- uv.lock package-lock.json package.json pyproject.toml
+      - run: uv run --no-sync python -m scripts.dependency_release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: admin-deps
+          path: admin-deps.zip
+          if-no-files-found: error
+          retention-days: 2
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: admin-deps
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        id: sign
+        with:
+          subject-path: admin-deps.zip
+          create-storage-record: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" admin-deps.jsonl
+          gh release create "admin-deps-$GITHUB_RUN_ID" admin-deps.zip admin-deps.jsonl \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --notes "Tested Admin dependencies for $GITHUB_SHA"
