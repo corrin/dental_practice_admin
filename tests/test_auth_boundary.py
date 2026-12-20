@@ -3,11 +3,12 @@
 import re
 from pathlib import Path
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from authlib.integrations.base_client import MismatchingStateError
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from starlette.responses import RedirectResponse
 
 from dental_practice_admin import auth
 from dental_practice_admin.app import create_app
@@ -48,9 +49,11 @@ def test_every_route_requires_identity_including_new_routes(tmp_path: Path) -> N
     store.close()
     app = create_app(settings)
 
-    @app.get("/future-feature")
-    def future_feature() -> dict[str, str]:
-        return {"content": "fake-private-data"}
+    writes = []
+
+    @app.post("/future-feature", include_in_schema=False)
+    def future_feature(payload: dict[str, str]) -> None:
+        writes.append(payload)
 
     with TestClient(app) as client:
         public_gets = {"/health", "/auth/login", "/auth/callback"}
@@ -61,8 +64,11 @@ def test_every_route_requires_identity_including_new_routes(tmp_path: Path) -> N
                     continue
                 response = client.request(method, path, follow_redirects=False)
                 assert response.status_code == 401, (method, template)
-        for path in ["/", "/chat", f"/runs/{run}", "/future-feature", "/docs", "/openapi.json"]:
+        for path in ["/", "/chat", f"/runs/{run}", "/docs", "/openapi.json", "/redoc"]:
             assert client.get(path).status_code == 401
+        assert client.post("/future-feature", json={"note": "synthetic"}).status_code == 401
+        assert client.post("/future-feature", content=b"invalid json").status_code == 401
+        assert not writes
         assert client.post("/chatkit", json={}).status_code == 401
         assert client.post("/health").status_code == 401
         assert client.get("/auth/logout").status_code == 401
@@ -83,10 +89,10 @@ def test_google_login_works_independently_of_principle(
 ) -> None:
     app = create_app(configured(tmp_path, environment))
     google = app.state.oauth.google
-    google.authorize_redirect = AsyncMock(
-        return_value=RedirectResponse("https://accounts.google.com")
+    google.load_server_metadata = AsyncMock(
+        return_value={"authorization_endpoint": "https://accounts.fake.invalid/authorize"}
     )
-    google.authorize_access_token = AsyncMock(
+    google.fetch_access_token = AsyncMock(
         return_value={
             "userinfo": {
                 "email": "staff@fake.invalid",
@@ -96,8 +102,16 @@ def test_google_login_works_independently_of_principle(
         }
     )
     with TestClient(app, base_url="https://testserver") as client:
-        assert client.get("/auth/login", follow_redirects=False).status_code == 307
-        assert client.get("/auth/callback", follow_redirects=False).status_code == 307
+        login = client.get("/auth/login", follow_redirects=False)
+        state, = parse_qs(urlsplit(login.headers["location"]).query)["state"]
+        params = {"state": state, "code": "synthetic"}
+        with TestClient(app, base_url="https://testserver") as other:
+            with pytest.raises(MismatchingStateError):
+                other.get("/auth/callback", params=params, follow_redirects=False)
+            google.fetch_access_token.assert_not_awaited()
+            assert other.get("/").status_code == 401
+        callback = client.get("/auth/callback", params=params, follow_redirects=False)
+        assert callback.status_code == 307
         assert client.get("/").status_code == 200
         assert client.get("/auth/logout", follow_redirects=False).status_code == 307
         assert client.get("/").status_code == 401
