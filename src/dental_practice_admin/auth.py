@@ -24,10 +24,14 @@ HTTPS question in ARCHITECTURE.md rather than leaving it open.
 
 from __future__ import annotations
 
+import json
+import logging
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Annotated, Any, cast
 
+from authlib.integrations.base_client import OAuthError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
@@ -111,6 +115,16 @@ def staff_from_session(request: Request, settings: Settings) -> StaffUser | None
 PUBLIC_REQUESTS = frozenset({("GET", "/auth/login"), ("GET", "/auth/callback"), ("GET", "/health")})
 
 
+def _audit(scope: Scope, reason: str, status: int, **details: str) -> None:
+    """One JSON line per decision in the rotating service log, alongside Caddy's access log."""
+    logging.getLogger(__name__).warning("security %s", json.dumps({
+        "utc": datetime.now(UTC).isoformat(), "reason": reason, "status": status,
+        "ip": scope["client"][0] if scope.get("client") else None,
+        "method": scope.get("method", "WS"),
+        "path": getattr(scope.get("route"), "path", scope["path"][:256]), **details,
+    }))
+
+
 class AccessControl:
     """Deny anonymous access to every route, including routes added by a future feature.
 
@@ -122,33 +136,47 @@ class AccessControl:
         self.settings = settings
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        user = None
         if scope["type"] in {"http", "websocket"}:
             public = (scope.get("method"), scope["path"]) in PUBLIC_REQUESTS
             if not public:
                 if scope["type"] == "websocket":
+                    _audit(scope, "websocket_denied", 1008)
                     await send({"type": "websocket.close", "code": 1008})
                     return
                 request = Request(scope)
-                if staff_from_session(request, self.settings) is None:
+                user = staff_from_session(request, self.settings)
+                if user is None:
                     response: Response = JSONResponse(
                         {"detail": "Sign in with an approved Google account."}, status_code=401
                     )
                     if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
                         response = RedirectResponse("/auth/login", status_code=303)
+                    if "session" in request.cookies:
+                        _audit(scope, "session_rejected", response.status_code)
+                    elif response.status_code == 401:
+                        _audit(scope, "sign_in_required", 401)
                     await response(scope, receive, send)
                     return
-                if scope["type"] == "http":
-                    send = _not_stored(send)
-        await self.app(scope, receive, send)
+                send = _not_stored(send, scope, user)
+        try:
+            await self.app(scope, receive, send)
+        except Exception as error:
+            if scope["type"] == "http":
+                _audit(scope, "request_failed", 500, error=type(error).__name__,
+                       account=user.email if user else "")
+            raise
 
 
-def _not_stored(send: Send) -> Send:
+def _not_stored(send: Send, scope: Scope, user: StaffUser) -> Send:
     """Tell the browser not to keep the response.
 
     A kept page shows staff a stale list, and leaves patient details on a shared computer.
     """
     async def sending(message: Message) -> None:
         if message["type"] == "http.response.start":
+            if message["status"] >= 400:
+                _audit(scope, "authenticated_request_failed", message["status"], account=user.email)
             headers = MutableHeaders(scope=message)
             # The chat stream's own no-transform must survive: Caddy would buffer without it.
             kept = headers.get("cache-control")
@@ -217,12 +245,18 @@ async def callback(
     loop would leave the person guessing, and the refusal is deliberate rather than transient.
     """
     oauth: OAuth = request.app.state.oauth
-    token: dict[str, Any] = await oauth.google.authorize_access_token(request)
+    try:
+        token: dict[str, Any] = await oauth.google.authorize_access_token(request)
+    except OAuthError as error:
+        _audit(request.scope, "google_sign_in_failed", 400, error=type(error).__name__)
+        raise HTTPException(status_code=400, detail="Please start Google sign-in again.") from error
     claims = token.get("userinfo") or {}
     email = str(claims.get("email") or "")
     verified = bool(claims.get("email_verified"))
 
     if not settings.admits(email, verified):
+        _audit(request.scope, "account_not_allowed" if verified else "email_unverified", 403,
+               claimed_email=email[:254])
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
