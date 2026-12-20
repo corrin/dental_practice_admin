@@ -1,0 +1,106 @@
+name: Security candidate
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+      installed_digest:
+        required: true
+        type: string
+      installed_versions:
+        type: string
+        default: '{}'
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    outputs:
+      status: ${{ steps.resolve.outputs.status }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14'
+      - run: 'python -m pip install --only-binary=:all: uv==0.14.0'
+      - id: resolve
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          INSTALLED_DIGEST: ${{ inputs.installed_digest }}
+          INSTALLED_VERSIONS: ${{ inputs.installed_versions }}
+        run: |
+          if ($env:SOURCE_SHA -cnotmatch '^[a-f0-9]{40}$') { throw 'Invalid commit' }
+          git merge-base --is-ancestor $env:SOURCE_SHA HEAD
+          if ($LASTEXITCODE) { throw 'Commit outside main' }
+          git worktree add --detach target $env:SOURCE_SHA
+          if ($LASTEXITCODE) { throw 'Checkout failed' }
+          Set-Location target
+          python ..\scripts\security_candidate.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: resolved
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            target/manifest.json
+            target/uv.lock
+            target/package.json
+            target/package-lock.json
+
+  test:
+    needs: resolve
+    if: needs.resolve.outputs.status == 'candidate'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.source_sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14'
+      - run: 'python -m pip install --only-binary=:all: uv==0.14.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: resolved
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: uv sync --locked --no-build --no-install-project
+      - run: (Resolve-Path src).Path | Set-Content .venv/Lib/site-packages/project.pth
+      - run: uv run --no-sync playwright install chromium
+      - run: uv run --no-sync pytest -q
+      - run: uv run --no-sync pytest -m e2e -q
+
+  publish:
+    needs: [resolve, test]
+    if: >-
+      always() && needs.resolve.result == 'success' &&
+      (needs.test.result == 'success' || needs.resolve.outputs.status == 'current')
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: resolved
+      - if: needs.test.result == 'success'
+        run: |
+          jq '.status = "tested"' manifest.json > tested.json
+          mv tested.json manifest.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: security-candidate-${{ inputs.source_sha }}
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            manifest.json
+            uv.lock
+            package.json
+            package-lock.json
