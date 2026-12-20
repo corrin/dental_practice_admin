@@ -1,5 +1,6 @@
 """Authentication protects every route, independently of the data and model providers."""
 
+import re
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -52,6 +53,14 @@ def test_every_route_requires_identity_including_new_routes(tmp_path: Path) -> N
         return {"content": "fake-private-data"}
 
     with TestClient(app) as client:
+        public_gets = {"/health", "/auth/login", "/auth/callback"}
+        for template, operations in app.openapi()["paths"].items():
+            path = re.sub(r"\{[^}]+\}", "1", template)
+            for method in operations:
+                if method == "get" and template in public_gets:
+                    continue
+                response = client.request(method, path, follow_redirects=False)
+                assert response.status_code == 401, (method, template)
         for path in ["/", "/chat", f"/runs/{run}", "/future-feature", "/docs", "/openapi.json"]:
             assert client.get(path).status_code == 401
         assert client.post("/chatkit", json={}).status_code == 401
