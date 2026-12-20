@@ -438,34 +438,14 @@ still need follow-up. Staff can review handled messages or undo a mark in the ru
 
 ### Install and upgrade
 
-For automatic credential renewal, install a private GitHub App on only this
-repository and SMS_Bridge with Actions read/write and Contents read. Disable
-webhooks. Give the elevated installer `-GitHubAppDirectory` pointing to a
-private folder with the downloaded key named `github-app.pem` and a
-`github-app.json` containing the numeric `appId` and `installationId`.
-The installer checks token issuance before copying the files. The scheduled
-task uses Git for Windows OpenSSL to request short-lived tokens for each
-adapter. App credentials take precedence over a personal token.
-
-For initial rollout the updater also accepts a GitHub fine-grained token restricted to
-this repository and the SMS Bridge repository, with Actions read/write and
-Contents read. Supply it as `PATCH_ACTIONS_TOKEN` in the elevated installer's
-process environment on first install and rotation. The installer saves it
-under Program Files in DentalPracticeUpdates for SYSTEM and administrators.
-Keep it out of the web application settings. Configure the security-updates
-check in the Healthchecks project used by the launcher, with a five-minute
-period, ten minutes of grace and a working alert channel. A missing check
-or a failure needs investigation before relying on unattended updates.
-
-The Security updates task runs at startup and every five minutes. It checks
-Caddy, tested application dependencies, the bridge when installed, and
-Windows security updates. Updates can restart services and Windows. Check
-the monthly JSON lines files in DentalPracticeUpdates for status and UTC
-times. A building result means a build is pending. A failed check or missed
-hour requires verifying the installed version and health before closing the
-incident. The Windows timestamp is publication to the configured update
-source, which can lag upstream publication. Changes outside supported
-dependency ranges still need a reviewed release.
+The Security updates task checks public releases every 15 minutes and at
+startup. It verifies Admin provenance with GitHub CLI, checks the installed
+SMS Bridge when present and uses Chocolatey for Caddy and weekly tool
+updates. Windows handles its own updates. No GitHub token is required.
+Configure the security-updates Healthchecks monitor for a 15-minute period
+and ten minutes of grace. On failure, check the monthly logs in
+DentalPracticeUpdates under Program Files and verify the affected service.
+An alert can mean a missed one-hour target even after a successful install.
 
 In an elevated PowerShell on the server, from any folder but the installation's own:
 
