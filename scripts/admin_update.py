@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT.parent / "DentalPracticeUpdates" / "admin"
 FILES = ("uv.lock", "package-lock.json", "package.json")
 WORKFLOW = "security-candidate.yml"
-API = "https://api.github.com/repos/corrin/dental_practice_admin/actions"
+API = "https://api.github.com/repos/corrin/dental_practice_admin"
 SERVICE = "dental-practice-admin"
 TASK = r"\Dental Practice Admin\Task runner"
 
@@ -76,7 +76,8 @@ def check_install(target: str) -> None:
 
 def request(path: str, token: str, body: dict[str, Any] | None = None) -> bytes:
     """GitHub redirects artifact downloads to a signed URL without credentials."""
-    req = urllib.request.Request(API + path, headers={
+    endpoint = path if path.startswith("/contents/") else "/actions" + path
+    req = urllib.request.Request(API + endpoint, headers={
         "X-GitHub-Api-Version": "2026-03-10", "Content-Type": "application/json",
     }, data=json.dumps(body).encode() if body else None)
     req.add_unredirected_header("Authorization", "Bearer " + token)
@@ -104,6 +105,16 @@ def extract(raw: bytes, item: dict[str, Any], source: str, run: str) -> tuple[
     return manifest, files
 
 
+def verify_builder(commit: str, token: str) -> None:
+    """Only the installed release can grant trust to new build instructions."""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Invalid workflow commit")
+    for path in (f".github/workflows/{WORKFLOW}", "scripts/security_candidate.py"):
+        item = json.loads(request(f"/contents/{path}?ref={commit}", token))
+        if item["type"] != "file" or item["sha"] != git("rev-parse", f"HEAD:{path}"):
+            raise ValueError("Unapproved build instructions")
+
+
 def candidate(source: str, token: str, installed: dict[str, Any]) -> tuple[
     dict[str, Any], dict[str, bytes]
 ] | None:
@@ -129,6 +140,7 @@ def candidate(source: str, token: str, installed: dict[str, Any]) -> tuple[
             or info["head_branch"] != "main" or info["path"] != f".github/workflows/{WORKFLOW}"
             or info["run_attempt"] != 1):
         raise RuntimeError("Workflow verification failed")
+    verify_builder(info["head_sha"], token)
     items = json.loads(request(f"{path}/artifacts", token))["artifacts"]
     item, = (a for a in items if a["name"] == f"security-candidate-{source}")
     raw = request(f"/artifacts/{int(item['id'])}/zip", token)

@@ -118,6 +118,24 @@ def test_only_expected_artifact_is_accepted(change: str) -> None:
                             "16" if change == "run" else "15")
 
 
+@pytest.mark.parametrize("changed", ["", "security-candidate.yml", "security_candidate.py"])
+def test_only_installed_build_instructions_are_trusted(
+    monkeypatch: pytest.MonkeyPatch, changed: str
+) -> None:
+    def remote(path: str, token: str) -> bytes:
+        assert path.endswith("?ref=" + "a" * 40)
+        sha = "different" if changed and changed in path else "installed"
+        return json.dumps({"type": "file", "sha": sha}).encode()
+
+    monkeypatch.setattr(updater, "request", remote)
+    monkeypatch.setattr(updater, "git", lambda *args: "installed")
+    if changed:
+        with pytest.raises(ValueError, match="Unapproved"):
+            updater.verify_builder("a" * 40, "example")
+    else:
+        updater.verify_builder("a" * 40, "example")
+
+
 def test_workflow_dispatch_waits_for_tests(
     host: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
