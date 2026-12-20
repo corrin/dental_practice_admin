@@ -2,7 +2,6 @@
 [CmdletBinding()]
 param([switch]$Apply)
 $ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot
 $state = Join-Path $env:ProgramFiles 'DentalPracticeUpdates'
 $bridge = Join-Path $env:ProgramFiles 'SMS_Bridge_Security\security_update.ps1'
 $restartRecord = Join-Path $state 'restart.json'
@@ -31,15 +30,31 @@ function Send-UpdateSignal([bool]$Healthy) {
 function Invoke-Component($Name, $Path) {
     $options = @()
     if ($Apply) { $options += '-Apply' }
-    $output = & "$PSHOME\powershell.exe" -NonInteractive -NoProfile -File $Path @options
-    $code = $LASTEXITCODE
+    $key = @{admin='ADMIN_ACTIONS_TOKEN'; bridge='SMS_BRIDGE_ACTIONS_TOKEN'}[$Name]
+    try {
+        if ($key -and $Apply) {
+            $secret = (Get-Content -LiteralPath (Join-Path $state 'actions.token') -Raw).Trim()
+            [Environment]::SetEnvironmentVariable($key, $secret, 'Process')
+        }
+        $output = & "$PSHOME\powershell.exe" -NonInteractive -NoProfile -File $Path @options
+        $code = $LASTEXITCODE
+    } finally {
+        if ($key -and $Apply) { [Environment]::SetEnvironmentVariable($key, $null, 'Process') }
+    }
     $report = $output -join '' | ConvertFrom-Json
     if (!$report.status) { throw 'Missing result' }
     Write-UpdateEvent $Name $report.status $report.version $report.releaseUtc $report.verifiedUtc
     if ($Apply -and $Name -eq 'windows' -and $code -eq 3010 -and $report.status -eq 'reboot_required') {
+        if (Test-Path $restartRecord) {
+            $previous = Get-Content $restartRecord -Raw | ConvertFrom-Json
+            $report.releaseUtc = $previous.releaseUtc
+            $report.version = "$($previous.version),$($report.version)"
+        }
         $report | ConvertTo-Json | Set-Content -LiteralPath $restartRecord
+        Restart-Computer -ErrorAction Stop
         return
     }
+    if ($Name -eq 'admin' -and !$code -and $report.status -eq 'building') { return }
     if (!$Apply -and $report.status -in 'pending','available' -and $code -in 0,2) { return }
     if ($code -or $report.status -notin 'current','verified','updated','installed' -or !$report.verifiedUtc) {
         throw 'Component verification failed'
@@ -61,7 +76,9 @@ function Confirm-GuestRestart {
     if ($boot -le (Get-Item $restartRecord).LastWriteTimeUtc) {
         throw 'Pending guest restart'
     }
-    foreach ($service in 'Caddy','dental-practice-admin','SMS_Bridge') {
+    $services = @('Caddy','dental-practice-admin')
+    if (Get-Service SMS_Bridge -ErrorAction SilentlyContinue) { $services += 'SMS_Bridge' }
+    foreach ($service in $services) {
         if ((Get-Service $service).Status -ne 'Running') { throw 'Service unavailable after restart' }
     }
     $health = Invoke-RestMethod http://127.0.0.1:8080/health -TimeoutSec 10
@@ -85,9 +102,9 @@ function Invoke-UpdateCycle {
                     (Get-Item $restartRecord).LastWriteTimeUtc) { throw 'Pending guest restart' }
             }
             Invoke-Component $component $components[$component]
-            if ($component -eq 'windows' -and $Apply -and (Test-Path $restartRecord)) {
-                if ($pending) { Confirm-GuestRestart }
-                else { Restart-Computer -ErrorAction Stop }
+            if ($component -eq 'windows' -and $pending -and
+                (Get-Item $restartRecord).LastWriteTimeUtc -lt (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()) {
+                Confirm-GuestRestart
             }
         } catch {
             $failed = $true

@@ -10,6 +10,16 @@ if ($ContactsKey) { $ContactsKey = (Resolve-Path -LiteralPath $ContactsKey).Path
 # output is redirected.
 function Run { $ErrorActionPreference = 'Continue'; & $args[0] @($args | Select-Object -Skip 1); if ($LASTEXITCODE) { throw "failed (exit $LASTEXITCODE): $args" } }
 $root = 'C:\Program Files\DentalPracticeAdmin'
+$updates = Join-Path $env:ProgramFiles 'DentalPracticeUpdates'
+New-Item -ItemType Directory -Force $updates | Out-Null
+Run icacls $updates /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
+$updateLock = [IO.File]::Open("$updates\update.lock",'OpenOrCreate','ReadWrite','None')
+try {
+if (Test-Path "$updates\admin\swap.json") { throw 'Recover the interrupted dependency swap before installing.' }
+if ($env:PATCH_ACTIONS_TOKEN) {
+    [IO.File]::WriteAllText("$updates\actions.token", $env:PATCH_ACTIONS_TOKEN)
+    Remove-Item Env:PATCH_ACTIONS_TOKEN
+}
 $account = 'practice-app'
 # Only a run that creates the account, sets up the service or registers the launcher needs the
 # password: Windows keeps it for both. Read-Host gets nothing in a second powershell inside a remote
@@ -31,11 +41,8 @@ if (-not (Get-Command choco -ErrorAction SilentlyContinue)) { Invoke-RestMethod 
 Package git
 Package uv
 Package nodejs-lts
-# A running caddy.exe can't be replaced, so Caddy stops only when there is a newer one, and comes
-# back even if the upgrade fails.
-$caddyRunning = (Get-Service caddy -ErrorAction SilentlyContinue).Status -eq 'Running'
-if ($caddyRunning -and (choco outdated -r | Select-String '^caddy\|')) { Stop-Service caddy; try { Package caddy } finally { Start-Service caddy } }
-elseif (-not $caddyRunning) { Package caddy }
+# The verified binary can be newer than the Chocolatey package.
+if (!(Test-Path 'C:\ProgramData\chocolatey\lib\caddy\tools\caddy.exe')) { Package caddy }
 Invoke-WebRequest https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe -OutFile $env:TEMP\winsw.exe
 # uv's own Python, readable by the app's account, and packages copied rather than linked to this
 # administrator's cache.
@@ -104,12 +111,20 @@ if ($ContactsKey -or (Select-String -Path .env -Pattern '^ADMIN_GOOGLE_CONTACTS_
     if (!(Test-Path -LiteralPath $target -PathType Leaf)) { throw 'Supply -ContactsKey <path to service account JSON> for caller ID.' }
 }
 
+Run git fetch --quiet origin
+$targetCommit = Run git rev-parse --verify "$Ref^{commit}"
+$preserve = Test-Path "$updates\admin\installed.json"
+if ($preserve) {
+    Run powershell.exe -NoProfile -File scripts\admin_update.ps1 -CheckInstall -Ref $targetCommit
+}
 # Stopping the app ends any run mid-write: pause the launcher, and refuse while a run is in progress.
 $launcher = Get-ScheduledTask -TaskPath '\Dental Practice Admin\' -TaskName 'Task runner' -ErrorAction SilentlyContinue
 if ($launcher) { $launcher | Disable-ScheduledTask | Out-Null; while ((Get-ScheduledTask -TaskPath '\Dental Practice Admin\' -TaskName 'Task runner').State -eq 'Running') { Start-Sleep 5 } }
 try {
     $running = 0
-    if ((Get-Service dental-practice-admin -ErrorAction SilentlyContinue) -and (Test-Path .venv\Scripts\python.exe)) {
+    if ((Test-Path scripts\admin_update.ps1) -and $service) {
+        Run powershell.exe -NoProfile -File scripts\admin_update.ps1 -CheckIdle
+    } elseif ((Get-Service dental-practice-admin -ErrorAction SilentlyContinue) -and (Test-Path .venv\Scripts\python.exe)) {
         $running = Run .venv\Scripts\python.exe -c "from dental_practice_admin.config import Settings; from dental_practice_admin.storage import Storage; print(Storage(Settings().database_path).db.execute('SELECT count(*) FROM task_runs WHERE outcome = ?', ('running',)).fetchone()[0])"
     }
     if ([int]$running) { throw "$running run(s) in progress (Results page); nothing changed; run this again when they finish" }
@@ -120,20 +135,21 @@ try {
 # A failure from here leaves the launcher paused, so no task starts against a half-installed app.
 try {
     if (Get-Service dental-practice-admin -ErrorAction SilentlyContinue) { Stop-Service dental-practice-admin }
-    Run git fetch --quiet origin
-    Run git checkout --quiet --detach $Ref
+    Run git checkout --quiet --detach $targetCommit
     # Each third-party layer installs only what changed: uv sync only changed packages (all
     # prebuilt); npm ci, which replaces every Node package, only when the lock changed; the browser
     # only when Playwright's version changed. Nothing for development is installed.
-    Run uv sync --locked --no-dev
-    $lock = (Get-FileHash package-lock.json).Hash
-    if (-not (Test-Path node_modules\.installed-lock) -or (Get-Content node_modules\.installed-lock) -ne $lock) {
-        Run npm.cmd ci --omit=dev
-        Set-Content node_modules\.installed-lock $lock
+    if (!$preserve) {
+        Run uv sync --locked --no-dev
+        $lock = (Get-FileHash package-lock.json).Hash
+        if (-not (Test-Path node_modules\.installed-lock) -or (Get-Content node_modules\.installed-lock) -ne $lock) {
+            Run npm.cmd ci --omit=dev
+            Set-Content node_modules\.installed-lock $lock
+        }
+        # browser.py runs the browser in ms-playwright beside the app.
+        $env:PLAYWRIGHT_BROWSERS_PATH = "$root\ms-playwright"
+        Run node node_modules/playwright-core/cli.js install --no-shell chromium
     }
-    # browser.py runs the browser in ms-playwright beside the app.
-    $env:PLAYWRIGHT_BROWSERS_PATH = "$root\ms-playwright"
-    Run node node_modules/playwright-core/cli.js install --no-shell chromium
     # Everything on this server is backed up by the byte: no second copy of each download.
     Run uv cache clean
     Run npm.cmd cache clean --force
@@ -198,4 +214,15 @@ if (-not $launcher -or $launcher.Principal.LogonType -ne 'Password' -or -not (Te
 }
 Remove-Item $env:TEMP\winsw.exe
 Remove-Item -Recurse -Force $env:TEMP\chocolatey -ErrorAction SilentlyContinue
+if (Test-Path scripts\security_updates.ps1) {
+    if (!(Test-Path "$updates\actions.token")) { throw 'Set PATCH_ACTIONS_TOKEN in the installer process for unattended updates.' }
+    $ping = ((Get-Content .env | Where-Object { $_ -match '^ADMIN_HEALTHCHECKS_PING_URL=' }) -replace '^ADMIN_HEALTHCHECKS_PING_URL=', '').Trim('"').TrimEnd('/')
+    if ($ping -notmatch '^https://hc-ping\.com/[a-zA-Z0-9_-]+$') { throw 'Configure the Healthchecks project ping URL.' }
+    [IO.File]::WriteAllText("$updates\ping.url", "$ping/security-updates")
+    $action = New-ScheduledTaskAction -Execute "$PSHOME\powershell.exe" -Argument "-NoProfile -NonInteractive -File ""$root\scripts\security_updates.ps1"" -Apply" -WorkingDirectory $root
+    $timer = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([timespan]::Zero)
+    Register-ScheduledTask -TaskPath '\Dental Practice Admin\' -TaskName 'Security updates' -Action $action -Trigger @($timer,(New-ScheduledTaskTrigger -AtStartup)) -Settings $settings -User SYSTEM -RunLevel Highest -Force | Out-Null
+}
 Write-Host "Done: $(git rev-parse --short HEAD)." -ForegroundColor Green
+} finally { $updateLock.Dispose() }
