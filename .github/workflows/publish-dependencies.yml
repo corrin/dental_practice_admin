@@ -22,6 +22,11 @@ jobs:
           python-version: '3.14'
       - run: 'python -m pip install --only-binary=:all: uv==0.14.0'
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - shell: powershell
+        run: |
+          ./tests/test_install_bridge_updater.ps1
+          ./tests/test_standard_updates.ps1
+          ./tests/test_security_updates.ps1
       - run: uv sync --locked
       - run: uv run --no-sync playwright install chromium
       - run: node node_modules/playwright-core/cli.js install --no-shell chromium
@@ -60,3 +65,26 @@ jobs:
           cp "$BUNDLE" admin-deps.jsonl
           gh release create "admin-deps-$GITHUB_RUN_ID" admin-deps.zip admin-deps.jsonl \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --notes "Tested Admin dependencies for $GITHUB_SHA"
+  merge:
+    needs: test
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: dependabot/fetch-metadata@d7267f607e9d3fb96fc2fbe83e0af444713e90b7
+        id: meta
+      - if: |
+          (steps.meta.outputs.update-type == 'version-update:semver-patch' || steps.meta.outputs.update-type == 'version-update:semver-minor') &&
+          !contains(steps.meta.outputs.dependency-names, '@playwright/mcp') && steps.meta.outputs.dependency-type != 'direct:development'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --paginate |
+            jq -se 'add | length > 0 and length <= 3 and all(.[]; .status == "modified" and (.filename | IN("uv.lock","package.json","package-lock.json")))'
+          gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$HEAD_SHA"
+          gh workflow run publish-dependencies.yml --repo "$GITHUB_REPOSITORY" --ref main
