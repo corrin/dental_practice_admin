@@ -6,8 +6,7 @@
 param(
     [string]$InstallRoot = 'C:\Program Files\DentalPracticeAdmin',
     [string]$DataRoot = 'C:\ProgramData\DentalPracticeAdmin',
-    [string]$HealthUrl = 'http://127.0.0.1:8080/health',
-    [switch]$AfterInstall
+    [string]$HealthUrl = 'http://127.0.0.1:8080/health'
 )
 $ErrorActionPreference = 'Stop'
 $script:Failures = @()
@@ -80,20 +79,17 @@ Check 'Application schedule launcher is configured for unattended execution' {
     if ($task.Triggers.Count -ne 1 -or [System.Xml.XmlConvert]::ToTimeSpan($task.Triggers[0].Repetition.Interval).TotalSeconds -ne [int]$pollSeconds) {
         throw 'launcher repetition does not match the application polling interval'
     }
-    if ($AfterInstall) { return 'registration verified, awaiting post-install run' }
     $info = $task | Get-ScheduledTaskInfo
     # 267009 is SCHED_S_TASK_RUNNING (0x41301): a run is in progress, not a failure.
     if ($info.LastTaskResult -notin 0, 267009) { throw "last task result is $($info.LastTaskResult)" }
     if ($info.LastRunTime -lt (Get-Date).AddSeconds(-2 * [int]$pollSeconds)) { throw 'launcher has missed two polling intervals' }
     'registered action and last scheduler outcome verified'
 }
-if (!$AfterInstall) {
-    Check 'Application has checked its schedules recently' {
-        $audit = Join-Path $DataRoot 'production\audits\launcher.jsonl'
-        & $checkPython "$PSScriptRoot\check_runner.py" $audit
-        if ($LASTEXITCODE -ne 0) { throw 'no recent successful scheduler check' }
-    }
+Check 'Application has checked its schedules recently' {
+    $audit = Join-Path $DataRoot 'production\audits\launcher.jsonl'
+    & $checkPython "$PSScriptRoot\check_runner.py" $audit
+    if ($LASTEXITCODE -ne 0) { throw 'no recent successful scheduler check' }
 }
 if ($script:Failures.Count) { exit 1 }
-Write-Host 'Host checks passed. See deploy/ACCEPTANCE.md for practice verification.'
+Write-Host 'Host checks passed. Reboot and restore evidence is recorded in deploy/ACCEPTANCE.md.'
 exit 0
