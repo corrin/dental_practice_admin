@@ -65,6 +65,19 @@ names are similar, so match the exact option, not a substring.
 
 ## Opening a patient
 
+### Checking the Files viewer
+
+Open the patient page by ID and follow its Files link. Wait for a unique
+`pr-media-tile` with the fixture filename inside `pr-patient-files`. The
+overlay can intercept a click on the thumbnail. Check the tile contains the
+pointer target before clicking its centre. The full viewer renders in
+`pr-edit-media-dialog pr-file-preview canvas`. The canvas drawing buffer
+can be black after compositing. Compare an in-memory screenshot of the
+visible canvas with a synthetic reference, excluding editor resize handles.
+Close the browser without saving edits. This exercises rendering only.
+
+### Patient URLs
+
 **What:** a patient's page is `/{workspace-slug}/patients/{patientId}`, and the slug belongs
 to the workspace. A URL with another workspace's slug leaves the app on its loading screen
 indefinitely, with no error.
