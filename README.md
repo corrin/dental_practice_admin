@@ -429,7 +429,10 @@ Principle's public web-app Firebase settings.
 
 The install fills in `ADMIN_SMS_BRIDGE_URL` and `ADMIN_SMS_BRIDGE_API_KEY` itself, from
 [SMS_Bridge](https://github.com/corrin/SMS_Bridge)'s `C:\ProgramData\SMS_Bridge\install-settings.json`.
-SMS_Bridge installs after this app, so run this app's install again once it is in.
+Run this app's installer after installing SMS_Bridge. It also copies the bridge's
+`SMS_REVIEW_KEY` to `ADMIN_SMS_REVIEW_KEY` when present. Only the local review
+service on 127.0.0.1 port 5171 receives that key. Keep it out of Caddy.
+Without the key the combined phone warning stays in place.
 
 The production app checks the bridge's phone status once a minute. Two consecutive
 failures display a warning on signed-in staff pages. One healthy result clears it.

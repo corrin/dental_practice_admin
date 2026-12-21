@@ -197,6 +197,7 @@ class Settings(BaseSettings):
     # bridge is there, and the text check refuses to run without both.
     sms_bridge_url: str = ""
     sms_bridge_api_key: SecretStr = SecretStr("")
+    sms_review_key: SecretStr = SecretStr("")
 
     # Healthchecks.io's ping address for the practice's project, https://hc-ping.com/<ping key>.
     # Each scheduled run reports under its task's name and the launcher under `launcher`; the
