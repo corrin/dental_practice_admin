@@ -9,6 +9,24 @@ if ($ContactsKey) { $ContactsKey = (Resolve-Path -LiteralPath $ContactsKey).Path
 # The exit code decides: Windows PowerShell 5.1 turns a tool's stderr notice into an error when
 # output is redirected.
 function Run { $ErrorActionPreference = 'Continue'; & $args[0] @($args | Select-Object -Skip 1); if ($LASTEXITCODE) { throw "failed (exit $LASTEXITCODE): $args" } }
+function Confirm-Installation($root, $commit, $audit) {
+    $installedAt = [DateTimeOffset]::UtcNow
+    Write-Host "Installed $commit at $($installedAt.ToString('o')). Waiting up to ten minutes for the launcher."
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        if (Test-Path -LiteralPath $audit) {
+            $line = Get-Content -LiteralPath $audit -Tail 1
+            if ($line) {
+                $entry = $line | ConvertFrom-Json
+                if ([DateTimeOffset]$entry.at -ge $installedAt) { break }
+            }
+        }
+        if ($timer.Elapsed.TotalMinutes -ge 10) { throw 'No post-install launcher audit. Check Task runner.' }
+        Start-Sleep -Seconds 5
+    }
+    Run powershell.exe -NoProfile -NonInteractive -File "$root\scripts\verify.ps1"
+    Write-Host 'Practice sign-off pending. Follow deploy/ACCEPTANCE.md and the private practice checklist.'
+}
 function Install-BridgeUpdater {
     if (!(Get-Service SMS_Bridge -ErrorAction SilentlyContinue)) { return }
     $revision = '0676c416343343e6bdf2546349bff7c93ddd9786'
@@ -265,5 +283,5 @@ if ($enableUpdates) {
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([timespan]::Zero)
     Register-ScheduledTask -TaskPath '\Dental Practice Admin\' -TaskName 'Security updates' -Action $action -Trigger @($timer,(New-ScheduledTaskTrigger -AtStartup)) -Settings $settings -User SYSTEM -RunLevel Highest -Force | Out-Null
 }
-Write-Host "Done: $(git rev-parse --short HEAD)." -ForegroundColor Green
+Confirm-Installation $root $targetCommit 'C:\ProgramData\DentalPracticeAdmin\production\audits\launcher.jsonl'
 } finally { $updateLock.Dispose() }
