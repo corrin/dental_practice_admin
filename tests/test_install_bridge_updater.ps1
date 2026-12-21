@@ -30,7 +30,8 @@ try {
     $installer = $installer -replace '[A-F0-9]{64}', ([BitConverter]::ToString($digest).Replace('-',''))
     . ([scriptblock]::Create($installer))
     Install-BridgeUpdater
-    if (Test-Path $temp) { throw 'Bridge absent' }
+    if (Test-Path $temp) {
+        Remove-Item -LiteralPath "$temp\.env","$temp\synthetic.json" -ErrorAction SilentlyContinue throw 'Bridge absent' }
     $fake.present = $true
     Install-BridgeUpdater
     $file = Join-Path $temp 'SMS_Bridge_Security\security_update.ps1'
@@ -46,9 +47,29 @@ try {
     Install-BridgeUpdater
     if ([IO.File]::ReadAllText($file) -ne 'candidate') { throw 'Upgrade failed' }
     '5 bridge updater installation scenarios passed'
+
+    $copy = $script.Ast.Find({param($node)
+        $node -is [Management.Automation.Language.IfStatementAst] -and
+        $node.Extent.Text.StartsWith('if (Test-Path $bridgeSettings)')
+    }, $true)
+    $root = $temp
+    $bridgeSettings = Join-Path $temp 'synthetic.json'
+    $config = @{Hosting=@{ListenUrl='http://localhost:5170'}; BRIDGE_API_KEY='general'}
+    Set-Content "$root\.env" 'OTHER=keep'
+    foreach ($key in 'first','first','replacement',$null) {
+        if ($key) { $config.SMS_REVIEW_KEY = $key } else { $config.Remove('SMS_REVIEW_KEY') }
+        $config | ConvertTo-Json | Set-Content $bridgeSettings
+        & ([scriptblock]::Create($copy.Extent.Text))
+        $envLines = [IO.File]::ReadAllLines("$root\.env")
+        $keys = @($envLines -match '^ADMIN_SMS_REVIEW_KEY=')
+        if ($envLines -notcontains 'OTHER=keep' -or $keys.Count -ne [int][bool]$key -or
+            ($key -and $keys[0] -ne "ADMIN_SMS_REVIEW_KEY=$key")) { throw 'Review key copy failed' }
+    }
+    'Review key initial copy, repeat, rotation and removal passed'
 } finally {
     $env:ProgramFiles = $oldRoot
     if (Test-Path $temp) {
+        Remove-Item -LiteralPath "$temp\.env","$temp\synthetic.json" -ErrorAction SilentlyContinue
         Get-ChildItem "$temp\SMS_Bridge_Security" -File | Remove-Item
         Remove-Item -LiteralPath "$temp\SMS_Bridge_Security"
         Remove-Item -LiteralPath $temp
