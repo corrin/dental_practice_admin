@@ -67,6 +67,7 @@ async def test_production_pages_share_one_monitor_and_stop_it_on_shutdown(
 
     app = create_app(settings)
     app.state.settings = settings.model_copy(update={"environment": Environment.PRODUCTION})
+    monkeypatch.setattr("dental_practice_admin.principle.check_web_build", lambda _: None)
     phone = FakeSmsBridge(up=False)
     client = SmsBridge(settings, transport(phone))
     monkeypatch.setattr("dental_practice_admin.app.SmsBridge", lambda _: client)

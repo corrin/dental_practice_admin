@@ -35,6 +35,12 @@ that uses them, and entries link to that code rather than restating them.
 
 Record field names, selectors and meanings only. Never record values from patient records.
 
+Web build check (production public page, 2026-12-21). Two reads of the production page with
+`check_web_build` identified `main.9a1efe52041ea4f7.js`. With an isolated database the first
+read cleared the prior release's warning and the second kept it clear.
+`tests/test_web_build.py` exercises this for each accepted build and checks that an
+unrecognised build still warns staff.
+
 ## Which way to change Principle data
 
 Write through the REST API. It applies Principle's own handling and stamps `updatedAt` and
@@ -46,8 +52,10 @@ nowhere else. Never write to Firestore directly: see [firestore.md](firestore.md
 
 The web app's build is identified by the hashed name of its main script, `main.<hash>.js`,
 which changes with every release. `principle.check_web_build(settings)` records a warning when the production build differs from
-the one this repository last accepted, and staff pages show it. A practice task must invoke this
-check if automatic monitoring is wanted; the generic due-task launcher does not fetch the website.
+the one this repository last accepted, and staff pages show it. The release integration test reads the live page with an isolated
+database. Each production service start checks again in the background, including after
+automatic updates. A failed check does not block startup. Check the service log and staff
+banners after deployment. The generic due-task launcher does not fetch the website.
 
 When the warning appears:
 

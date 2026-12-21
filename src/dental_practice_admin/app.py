@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
-from dental_practice_admin import akahu, schedules, task_files
+from dental_practice_admin import akahu, principle, schedules, task_files
 from dental_practice_admin.audit import Audit
 from dental_practice_admin.auth import (
     SESSION_MAX_AGE_SECONDS,
@@ -84,17 +84,28 @@ router = APIRouter()
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
-    configured = app.state.settings
-    if (configured.environment is not Environment.PRODUCTION or
-            not configured.sms_bridge_url or not configured.sms_bridge_api_key.get_secret_value()):
+    configured: Settings = app.state.settings
+    if configured.environment is not Environment.PRODUCTION:
         yield
         return
-    async with SmsBridge(configured) as bridge, asyncio.TaskGroup() as tasks:
-        async def watch() -> None:
-            async for warning in bridge.phone_warnings():
-                app.state.phone_warning = warning
 
-        monitor = tasks.create_task(watch())
+    async def check_build() -> None:
+        try:
+            build = await asyncio.to_thread(principle.check_web_build, configured)
+            if build not in principle.ACCEPTED_WEB_BUILDS:
+                logging.warning("Principle web build needs review: %s", build or "unreadable")
+        except Exception:
+            logging.exception("Principle web build check failed")
+
+    async def watch_phone() -> None:
+        if configured.sms_bridge_url and configured.sms_bridge_api_key.get_secret_value():
+            async with SmsBridge(configured) as bridge:
+                async for warning in bridge.phone_warnings():
+                    app.state.phone_warning = warning
+
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(check_build())
+        monitor = tasks.create_task(watch_phone())
         try:
             yield
         finally:

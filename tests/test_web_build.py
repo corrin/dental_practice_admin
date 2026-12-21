@@ -43,8 +43,15 @@ def test_an_unchecked_build_warns_staff(settings: Settings) -> None:
     assert warning["reason"] == "new_web_build main.0123456789abcdef.js"
 
 
-def test_an_accepted_build_does_not_warn(settings: Settings) -> None:
-    assert check_web_build(settings, serving(page(ACCEPTED))) == ACCEPTED
+@pytest.mark.parametrize("build", sorted(ACCEPTED_WEB_BUILDS))
+def test_an_accepted_build_clears_the_prior_release_warning(settings: Settings, build: str) -> None:
+    store = Storage(settings.database_path)
+    try:
+        store.interface_warning("principleWebBuild", "prior", f"new_web_build {build}")
+    finally:
+        store.close()
+    assert check_web_build(settings, serving(page(build))) == build
+    assert check_web_build(settings, serving(page(build))) == build
     assert warnings(settings) == []
 
 
@@ -76,3 +83,33 @@ def test_an_unreadable_warning_clears_once_the_page_reads(settings: Settings) ->
     check_web_build(settings, serving("<html>maintenance</html>"))
     check_web_build(settings, serving(page(ACCEPTED)))
     assert warnings(settings) == []
+
+
+@pytest.mark.integration
+def test_release_accepts_live_build(production_settings: Settings, tmp_path: Path) -> None:
+    isolated = production_settings.model_copy(update={"data_root": tmp_path})
+    assert check_web_build(isolated) in ACCEPTED_WEB_BUILDS
+
+
+@pytest.mark.parametrize("environment", list(Environment))
+async def test_startup_checks_once_only_in_production_without_sms(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, environment: Environment,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from dental_practice_admin.app import _lifespan, create_app
+
+    app = create_app(fake_settings(settings.data_root))
+    app.state.settings = settings.model_copy(update={"environment": environment,
+                                                      "sms_bridge_url": ""})
+    calls: list[Environment] = []
+
+    def unavailable(config: Settings) -> str:
+        calls.append(config.environment)
+        raise RuntimeError("unavailable")
+
+    monkeypatch.setattr("dental_practice_admin.principle.check_web_build", unavailable)
+    async with _lifespan(app):
+        assert app.state.phone_warning is None
+    production = environment is Environment.PRODUCTION
+    assert calls == ([environment] if production else [])
+    assert ("Principle web build check failed" in caplog.text) is production
