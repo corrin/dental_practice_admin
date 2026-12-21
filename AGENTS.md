@@ -19,6 +19,12 @@ For Principle staging browser experiments, read
 
 ## Definition of done
 
+After every deployment, follow [deployment acceptance](deploy/ACCEPTANCE.md)
+and `docs/practice-all-clear.md` in `ADMIN_TASK_REPOSITORY`. Report the release,
+verification time, failed checks and anything awaiting a person. Host readiness
+alone cannot clear the practice. Keep live messages opt-in and use the designated
+test record for viewer checks.
+
 Apply this to every task. Respect the scope the user authorised, including any explicit
 preview or stop point. Track the work through to its intended outcome.
 

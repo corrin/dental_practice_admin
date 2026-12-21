@@ -265,5 +265,13 @@ if ($enableUpdates) {
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([timespan]::Zero)
     Register-ScheduledTask -TaskPath '\Dental Practice Admin\' -TaskName 'Security updates' -Action $action -Trigger @($timer,(New-ScheduledTaskTrigger -AtStartup)) -Settings $settings -User SYSTEM -RunLevel Highest -Force | Out-Null
 }
-Write-Host "Done: $(git rev-parse --short HEAD)." -ForegroundColor Green
+$installedAt = [DateTimeOffset]::UtcNow.ToString('o')
+Write-Host "Installed $targetCommit at $installedAt. Checking the host."
+$verify = "$root\scripts\verify.ps1"
+if ((Get-Command $verify).Parameters.ContainsKey('AfterInstall')) {
+    Run powershell.exe -NoProfile -NonInteractive -File $verify -AfterInstall
+} else {
+    Run powershell.exe -NoProfile -NonInteractive -File $verify
+}
+Write-Host 'Practice sign-off pending. Follow deploy/ACCEPTANCE.md and the private practice checklist.'
 } finally { $updateLock.Dispose() }

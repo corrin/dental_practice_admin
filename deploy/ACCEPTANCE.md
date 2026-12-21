@@ -3,8 +3,21 @@
 Automated checks cover what a machine can check. These are the ones a person signs off,
 because they need a reboot, a second account, or a deliberate act of destruction.
 
-Install with `scripts\install_server.ps1`, then run `scripts\verify.ps1`; it must pass before any
-of this is worth doing.
+## Every deployment
+
+The installer checks host readiness after enabling the launcher. A failed check
+stops completion. It does not undo an installed release. Use the UTC time printed
+by the installer as the start of the verification window. The next scheduled
+runs provide fresh evidence. Run `scripts\verify.ps1` to recheck the host.
+
+Open `docs/practice-all-clear.md` in the private task repository configured by
+`ADMIN_TASK_REPOSITORY`. Use the practice's checks for authenticated access,
+report sync, messaging and imaging. Record missing evidence as pending. Only
+send a controlled test when the designated recipient is available and the
+operator requests it.
+
+The remaining checks apply to first installation and changes affecting those
+capabilities. Never reboot a working practice server just to test a routine deployment.
 
 ## Before staff use it
 

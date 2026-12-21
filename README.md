@@ -480,7 +480,8 @@ It stops at the first problem and says what it needs; run it again once that is 
 command upgrades, and installs only the libraries that changed. `-Ref <commit>` installs an
 earlier commit, to roll back.
 
-Then run `C:\Program Files\DentalPracticeAdmin\scripts\verify.ps1`, open `https://<ADMIN_HOST>`
+The installer runs immediate host checks. After the next scheduled run, run
+`C:\Program Files\DentalPracticeAdmin\scripts\verify.ps1`, open `https://<ADMIN_HOST>`
 and sign in. [`deploy/ACCEPTANCE.md`](deploy/ACCEPTANCE.md) holds what only a person can sign
 off: the reboot, the unattended run and the restore drill. Back up `C:\ProgramData\DentalPracticeAdmin`.
 
