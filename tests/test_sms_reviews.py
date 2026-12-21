@@ -75,6 +75,7 @@ def test_decision_records_staff_and_preserves_evidence(client: TestClient,
     assert "&lt;b&gt;original" in page.text and "later" in page.text
     assert "Phone timed out" in page.text and "Incoming text recorded" in page.text
     assert "Mon 21 Dec, 12:30 PM" in page.text
+    assert "will not retry" in page.text
     assert bridge.reviews[ID]["item"]["review"] is None
     for _ in range(2):
         result = client.post(URL, data=FORM, headers={"Origin": ORIGIN})

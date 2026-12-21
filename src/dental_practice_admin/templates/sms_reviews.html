@@ -51,7 +51,7 @@
     {% endfor %}
   </fieldset>
   <p>If you are unsure, leave this open.</p>
-  <p>This closes the reminder. It does not send a text or change the delivery result.</p>
+  <p>This closes the reminder without sending a text or changing the delivery result. If the phone later reports a failure, the bridge will not retry this text.</p>
   <button class="btn btn-primary">Mark reviewed</button>
 </form>
 {% endif %}
