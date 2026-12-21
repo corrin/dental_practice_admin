@@ -55,7 +55,8 @@ async def test_only_consecutive_misses_warn_and_a_reply_clears_the_warning(
     async with SmsBridge(settings, httpx.MockTransport(answer)) as client:
         warnings = client.phone_warnings()
         async with asyncio.timeout(3):
-            assert [await anext(warnings) for _ in range(4)] == [False, False, True, False]
+            states = [await anext(warnings) for _ in range(4)]
+            assert [s.up if s else None for s in states] == [True, True, None, True]
         await warnings.aclose()
 
 
@@ -112,3 +113,21 @@ async def test_a_refused_key_raises(settings: Settings) -> None:
     async with SmsBridge(wrong, transport()) as client:
         with pytest.raises(httpx.HTTPStatusError):
             await client.failed_texts()
+
+
+async def test_status_keeps_absolute_phone_times(settings: Settings) -> None:
+    settings = settings.model_copy(update={"sms_review_key": SecretStr("fake-local-review")})
+
+    async def answer(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={
+            "up": False, "detail": "Last ping 186s ago", "operationalUp": True,
+            "operationalDetail": "Connected", "reviewCount": 1,
+            "observedAt": "2026-12-20T23:03:06Z", "lastPingAt": "2026-12-20T23:00:00Z",
+            "lastIncomingAt": None})
+
+    async with SmsBridge(settings, httpx.MockTransport(answer)) as client:
+        status = await client.phone_status()
+    assert status.detail == "Connected"
+    assert status.last_ping_at == datetime(2026, 12, 20, 23, tzinfo=UTC)
+    assert status.observed_at == datetime(2026, 12, 20, 23, 3, 6, tzinfo=UTC)
+    assert status.last_incoming_at is None

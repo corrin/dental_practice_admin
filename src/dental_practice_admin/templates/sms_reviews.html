@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Text reviews{% endblock %}
+{% macro stamp(at) %}{{ local_time(at.isoformat()) }}{% endmacro %}
+{% set reasons = {'no_further_contact': 'No further contact needed', 'contacted_separately': 'Contacted separately'} %}
+{% set statuses = {'sent': 'Phone confirmed sending', 'unconfirmed': 'Sending unconfirmed', 'pending': 'Pending', 'failed': 'Send failed'} %}
+{% set events = {'received': 'Bridge received text', 'submitted': 'Submission attempted', 'sent': 'Phone confirmed sending', 'failed': 'Send failed'} %}
+{% set activity = {'sending_held': 'Sending paused', 'sending_resumed': 'Sending resumed', 'phone_timeout': 'Phone timed out', 'phone_refused': 'Phone refused connection', 'phone_ok': 'Phone responded', 'incoming': 'Incoming text recorded'} %}
+{% block body %}
+{% if detail or error %}<p><a href="/sms-reviews">All text reviews</a></p>{% endif %}
+{% if error %}
+<p class="banner failed" role="alert">{{ error }}</p>
+{% elif detail %}
+{% set item = detail.item %}
+<h1>Text to {{ item.phone_number }}</h1>
+<p class="quiet">{{ stamp(item.received_at) }} &middot; Principle message {{ item.principle_message_id }}</p>
+{% if request.query_params.get("changed") %}<p class="banner">The record changed. Check the latest details below.</p>{% endif %}
+<section class="card p-3 mb-3">
+  <strong>{{ statuses.get(item.status, 'Status unknown') }}</strong>
+  <div class="text-break mt-2" style="white-space:pre-wrap">{{ detail.body }}</div>
+</section>
+<h2 class="h5">Later texts to this patient and number</h2>
+{% if detail.related_available %}
+  {% for text in detail.later %}
+  <article class="border-start border-3 ps-3 mb-3">
+    <small class="quiet">{{ stamp(text.received_at) }} &middot; {{ statuses.get(text.status, 'Status unknown') }}</small>
+    <div class="text-break" style="white-space:pre-wrap">{{ text.body }}</div>
+  </article>
+  {% else %}<p>No later texts in the retained history.</p>{% endfor %}
+{% else %}<p>We could not reliably match both the patient and the number. Later texts are hidden.</p>{% endif %}
+<details class="mb-4">
+  <summary>Show timeline</summary>
+  {% if not detail.history_available %}<p>Some historical evidence is unavailable.</p>{% endif %}
+  {% for heading, labels in [('This message', events), ('General phone activity', activity)] %}
+  <h3 class="h6 mt-3">{{ heading }}</h3>
+  <ul>{% for entry in detail.timeline if entry.event in labels %}
+    <li>{{ stamp(entry.at) }} &middot; {{ labels[entry.event] }}</li>
+  {% else %}<li>No events recorded.</li>{% endfor %}</ul>
+  {% endfor %}
+  <p class="quiet">Phone activity covers up to an hour after submission. A submission attempt does not prove the phone sent the text. A send confirmation does not prove delivery.</p>
+</details>
+{% if item.review %}
+<h2 class="h5">Reviewed</h2>
+<p>{{ reasons[item.review.reason] }} &middot; {{ item.review.reviewer }} &middot; {{ stamp(item.review.at) }}</p>
+{% elif item.status == 'unconfirmed' %}
+<form method="post" action="/sms-reviews/{{ item.bridge_id }}">
+  <input type="hidden" name="attempt" value="{{ item.attempt }}">
+  <fieldset>
+    <legend class="h5">Does this patient still need to be contacted?</legend>
+    {% for reason, label in reasons.items() %}
+    <label class="d-block mb-2"><input type="radio" name="reason" value="{{ reason }}" required> {{ label }}</label>
+    {% endfor %}
+  </fieldset>
+  <p>If you are unsure, leave this open.</p>
+  <p>This closes the reminder without sending a text or changing the delivery result. If the phone later reports a failure, the bridge will not retry this text.</p>
+  <button class="btn btn-primary">Mark reviewed</button>
+</form>
+{% endif %}
+{% else %}
+<h1>Text reviews</h1>
+{% for reviewed in [false, true] %}
+<h2 class="h5 mt-4">{{ 'Reviewed' if reviewed else 'Needs checking' }}</h2>
+<div class="list-group">
+  {% for item in records if (item.review is not none) == reviewed %}
+  <a class="list-group-item list-group-item-action" href="/sms-reviews/{{ item.bridge_id }}">
+    <strong>{{ item.phone_number }}</strong> &middot; {{ stamp(item.received_at) }}
+    <span class="float-end">{{ reasons[item.review.reason] if reviewed else 'Review text' }} &rsaquo;</span>
+  </a>
+  {% else %}<p class="quiet">{{ 'No past decisions.' if reviewed else 'No texts awaiting review.' }}</p>{% endfor %}
+</div>
+{% endfor %}
+{% endif %}
+{% endblock %}

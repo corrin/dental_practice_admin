@@ -429,7 +429,20 @@ Principle's public web-app Firebase settings.
 
 The install fills in `ADMIN_SMS_BRIDGE_URL` and `ADMIN_SMS_BRIDGE_API_KEY` itself, from
 [SMS_Bridge](https://github.com/corrin/SMS_Bridge)'s `C:\ProgramData\SMS_Bridge\install-settings.json`.
-SMS_Bridge installs after this app, so run this app's install again once it is in.
+Run this app's installer after installing SMS_Bridge. It also copies the bridge's
+`SMS_REVIEW_KEY` to `ADMIN_SMS_REVIEW_KEY` when present. Only the local review
+service on 127.0.0.1 port 5171 receives that key. Keep it out of Caddy.
+Without the key the combined phone warning stays in place.
+
+Open **Review text** in the warning or the review history in a Text check result.
+Compare the original text with later messages to the same patient and number.
+Use **Show timeline** for recorded events. If contact is still needed or uncertain,
+leave the reminder open. Marking it reviewed records your signed-in email, time
+and reason. It does not send a text or certify delivery. The bridge will not
+retry a reviewed text if the phone later reports a failure. If saving fails, reopen
+the record to check the decision before trying again. If status is unavailable,
+check the phone inbox, call about urgent appointments and tell the administrator
+if the warning persists.
 
 The production app checks the bridge's phone status once a minute. Two consecutive
 failures display a warning on signed-in staff pages. One healthy result clears it.

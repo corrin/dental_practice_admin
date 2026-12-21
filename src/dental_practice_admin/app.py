@@ -11,19 +11,21 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
+import httpx2 as httpx
 from chatkit.server import StreamingResult
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
-from dental_practice_admin import akahu, principle, schedules, task_files
+from dental_practice_admin import akahu, principle, schedules, sms_bridge, task_files
 from dental_practice_admin.audit import Audit
 from dental_practice_admin.auth import (
     SESSION_MAX_AGE_SECONDS,
@@ -44,11 +46,12 @@ from dental_practice_admin.task_ui import router as task_router
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 
-def local_time(stamp: str | None) -> str:
+def local_time(stamp: str | None, precise: bool = False) -> str:
     """A stored UTC instant as NZ time for staff, or "never"."""
     if stamp is None:
         return "never"
-    return datetime.fromisoformat(stamp).astimezone(akahu.NZ).strftime("%a %d %b, %I:%M %p")
+    pattern = "%d %b %Y, %H:%M:%S %Z" if precise else "%a %d %b, %I:%M %p"
+    return datetime.fromisoformat(stamp).astimezone(akahu.NZ).strftime(pattern)
 
 
 TEMPLATES.env.globals["local_time"] = local_time
@@ -76,6 +79,7 @@ def render(request: Request, template: str, staff: StaffUser, configured: Settin
         "is_fake": configured.environment is Environment.FAKE,
         "chatkit_domain_key": configured.chatkit_domain_key,
         "interface_warnings": store.interface_warnings(),
+        "reviews_enabled": bool(configured.sms_review_key.get_secret_value() and not staff.is_fake),
         "attention": schedules.attention(configured, store), **context})
 
 
@@ -101,7 +105,10 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         if configured.sms_bridge_url and configured.sms_bridge_api_key.get_secret_value():
             async with SmsBridge(configured) as bridge:
                 async for warning in bridge.phone_warnings():
-                    app.state.phone_warning = warning
+                    app.state.phone_unavailable = warning is None
+                    if warning is not None:
+                        app.state.phone_warning = not warning.up
+                        app.state.review_count = warning.review_count
 
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(check_build())
@@ -118,6 +125,8 @@ def create_app(configured: Settings | None = None) -> FastAPI:
     configured.require_web_configured()
     app = FastAPI(title="Dental Practice Admin", lifespan=_lifespan)
     app.state.phone_warning = None
+    app.state.phone_unavailable = False
+    app.state.review_count = 0
     app.state.settings = configured
     app.add_middleware(AccessControl, settings=configured)
     if configured.sign_in is SignIn.GOOGLE:
@@ -181,6 +190,76 @@ def banners(
 ) -> HTMLResponse:
     """The banners alone, as every staff page shows them, for a page left open."""
     return render(request, "_banners.html", staff, configured, store)
+
+
+def require_reviews(request: Request, staff: CurrentStaff) -> Settings:
+    """Review decisions need a real staff identity, even on a developer installation."""
+    config: Settings = request.app.state.settings
+    if staff.is_fake or not config.sms_review_key.get_secret_value():
+        raise HTTPException(403, "Text reviews require staff sign-in and local setup.")
+    if request.method == "POST" and request.headers.get("origin") != config.public_origin(request):
+        raise HTTPException(403, "Open this review in Practice Admin.")
+    return config
+
+
+ReviewSettings = Annotated[Settings, Depends(require_reviews)]
+
+
+@router.get("/sms-reviews", response_class=HTMLResponse)
+@router.get("/sms-reviews/{bridge_id}", response_class=HTMLResponse)
+async def reviews(request: Request, staff: CurrentStaff, configured: ReviewSettings,
+                  bridge_id: UUID | None = None) -> HTMLResponse:
+    """Only fetch message content when a staff member opens one review."""
+    context: dict[str, Any] = {}
+    code = 200
+    try:
+        async with sms_bridge.review_client(configured) as client:
+            if not bridge_id or "saved" in request.query_params:
+                listing = (await client.get("")).raise_for_status()
+                records = sms_bridge.ReviewList.model_validate_json(listing.content).items
+                context["records"] = records
+                request.app.state.review_count = sum(i.review is None for i in records)
+            if bridge_id:
+                response = await client.get(str(bridge_id))
+        if bridge_id and response.status_code == 404:
+            context["error"] = "Review unavailable. Check the list before taking action."
+            code = 404
+        elif bridge_id:
+            response.raise_for_status()
+            detail = sms_bridge.ReviewDetail.model_validate_json(response.content)
+            if detail.item.bridge_id != bridge_id:
+                raise ValueError("Review mismatch")
+            context["detail"] = detail
+    except (httpx.HTTPError, ValueError):
+        context["error"] = "Text reviews are unavailable. Refresh to try again."
+        code = 503
+
+    def show() -> HTMLResponse:
+        with closing(Storage(configured.database_path)) as store:
+            page = render(request, "sms_reviews.html", staff, configured, store, **context)
+            page.status_code = code
+            return page
+
+    return await asyncio.to_thread(show)
+
+
+@router.post("/sms-reviews/{bridge_id}")
+async def mark_reviewed(bridge_id: UUID, staff: CurrentStaff,
+                        configured: ReviewSettings, attempt: Annotated[int, Form(ge=0)],
+                        reason: Annotated[sms_bridge.Reason, Form()]) -> Response:
+    """The bridge records the decision once per submission attempt."""
+    try:
+        async with sms_bridge.review_client(configured) as client:
+            response = await client.post(str(bridge_id), json={
+                "reviewer": staff.email, "attempt": attempt, "reason": reason})
+        if response.status_code not in {404, 409}:
+            sms_bridge.Decision.model_validate_json(response.raise_for_status().content)
+    except (httpx.HTTPError, ValueError):
+        return HTMLResponse(
+            f'<p>Could not verify the decision. <a href="/sms-reviews/{bridge_id}">'
+            'Reopen the review</a> to check whether it was saved.</p>', status_code=503)
+    suffix = "?changed=1" if response.status_code in {404, 409} else "?saved=1"
+    return RedirectResponse(f"/sms-reviews/{bridge_id}{suffix}", status_code=303)
 
 
 @router.get("/history", response_class=HTMLResponse)

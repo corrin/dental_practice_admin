@@ -56,6 +56,28 @@ class FakeSmsBridge:
         self.failed = seed() if failed is None else failed
         self.up = up
         self.detail = detail
+        self.reviews: dict[str, dict[str, Any]] = {}
+
+    def review(self, path: str, headers: dict[str, str],
+               decision: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        """Store one decision per open attempt. Never modify the send result."""
+        if (headers.get("x-review-key") != "fake-local-review" or
+                headers.get("x-api-key") != FAKE_SMS_BRIDGE_API_KEY):
+            return 403, {}
+        if path.rstrip("/") == "/smsgateway/reviews" and decision is None:
+            return 200, {"items": [r["item"] for r in self.reviews.values()]}
+        detail = self.reviews.get(path.split("/")[-1])
+        if detail is None:
+            return 404, {}
+        if decision is None:
+            return 200, detail
+        item = detail["item"]
+        if item["attempt"] != decision["attempt"] or item["status"] != "unconfirmed":
+            return 409, {}
+        if item["review"] is None:
+            item["review"] = {"at": _stamp(datetime.now(UTC)), "reviewer": decision["reviewer"],
+                              "reason": decision["reason"]}
+        return 200, item["review"]
 
     def answer(self, path: str, headers: dict[str, str]) -> tuple[int, Any]:
         if headers.get("x-api-key") != FAKE_SMS_BRIDGE_API_KEY:
@@ -63,6 +85,11 @@ class FakeSmsBridge:
         if path == "/smsgateway/failed-sms":
             return 200, {"failed": self.failed}
         if path == "/smsgateway/phone-status":
+            if self.reviews:
+                count = sum(r["item"]["review"] is None for r in self.reviews.values())
+                return 200, {"up": self.up and not count, "detail": self.detail,
+                             "operationalUp": self.up, "operationalDetail": self.detail,
+                             "reviewCount": count}
             return 200, {"up": self.up, "detail": self.detail}
         raise FakeSmsBridgeUnhandledRequestError(f"no answer for {path}")
 
@@ -71,8 +98,19 @@ class FakeSmsBridge:
                        send: Callable[[MutableMapping[str, Any]], Awaitable[None]]) -> None:
         if scope["type"] != "http":
             raise FakeSmsBridgeUnhandledRequestError(f"serves http, not {scope['type']!r}")
-        status, document = self.answer(
-            scope["path"], {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])})
+        headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+        if scope["path"].startswith("/smsgateway/reviews"):
+            body = b""
+            if scope["method"] == "POST":
+                while True:
+                    event = await receive()
+                    body += event["body"]
+                    if not event.get("more_body"):
+                        break
+            decision = json.loads(body) if body else None
+            status, document = self.review(scope["path"], headers, decision)
+        else:
+            status, document = self.answer(scope["path"], headers)
         await send({"type": "http.response.start", "status": status,
                     "headers": [(b"content-type", b"application/json")]})
         await send({"type": "http.response.body", "body": json.dumps(document).encode()})

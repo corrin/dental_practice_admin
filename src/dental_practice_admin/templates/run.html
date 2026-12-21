@@ -4,6 +4,16 @@
 <h1 data-automation-id="run-title">{{ title }}</h1>
 <p class="quiet">{% if run.finished_at %}Ran {{ local_time(run.started_at) }}{% else %}Running since {{ local_time(run.started_at) }}{% endif %}</p>
 
+{% macro instant(stamp) %}<time datetime="{{ stamp }}">{{ local_time(stamp, true) }}</time>{% endmacro %}
+{% if run.is_text_check and run.detail.observed_at %}
+<p class="quiet">Checked {{ instant(run.detail.observed_at) }}
+  &middot; Last phone ping {{ instant(run.detail.last_ping_at) if run.detail.last_ping_at else 'unknown' }}
+  &middot; Last incoming text {{ instant(run.detail.last_incoming_at) if run.detail.last_incoming_at else 'unknown' }}
+</p>
+{% endif %}
+{% if run.is_text_check and reviews_enabled %}
+<p><a href="/sms-reviews">Review texts and see past decisions</a></p>
+{% endif %}
 {% if not run.is_trustworthy %}
 <p class="banner" data-automation-id="not-complete-warning">
   {% if run.finished_at %}This report didn't finish properly, so its results may be incomplete.
@@ -29,7 +39,11 @@
 <table data-automation-id="{{ automation_id }}">
   <tr>{% for key in columns %}<th>{{ key | replace("_", " ") | capitalize }}</th>{% endfor %}<th></th></tr>
   {% for row in rows %}
-  <tr>{% for key in columns %}<td>{{ row[key] }}</td>{% endfor %}
+  <tr>{% for key in columns %}<td>
+    {%- if run.is_text_check and key in ('failed', 'observed_at') and row[key] -%}
+      {% if row[key] == 'now' %}At this check{% elif run.detail.observed_at %}{{ instant(row[key]) }}{% else %}{{ row[key] }}{% endif %}
+    {%- else -%}{{ row[key] }}{%- endif -%}
+  </td>{% endfor %}
     <td>{% if row.href %}<a href="{{ row.href }}">Open</a>{% endif %}
       {% if row.id and row.id in handled %}<span data-automation-id="handled">Handled by {{ handled[row.id] }}</span>
       <button class="btn btn-sm btn-link" type="button" data-unhandle="{{ row.id }}">Undo</button>

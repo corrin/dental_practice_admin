@@ -11,8 +11,8 @@ if ($ContactsKey) { $ContactsKey = (Resolve-Path -LiteralPath $ContactsKey).Path
 function Run { $ErrorActionPreference = 'Continue'; & $args[0] @($args | Select-Object -Skip 1); if ($LASTEXITCODE) { throw "failed (exit $LASTEXITCODE): $args" } }
 function Install-BridgeUpdater {
     if (!(Get-Service SMS_Bridge -ErrorAction SilentlyContinue)) { return }
-    $revision = 'e09246e53182346fc2742be5ce791a454ac857b7'
-    $expected = '7F618D88F96FD659595578A0D2CD97A55EC9FF8042EAA3FB5E27B8111FD21B90'
+    $revision = '0676c416343343e6bdf2546349bff7c93ddd9786'
+    $expected = 'E757F1B1D14FF481CC0285EA2B16B8309680D744EC99A7D4E140E79758CA96E0'
     $directory = Join-Path $env:ProgramFiles 'SMS_Bridge_Security'
     $file = Join-Path $directory 'security_update.ps1'
     New-Item -ItemType Directory -Force $directory | Out-Null
@@ -101,10 +101,13 @@ if (Test-Path $bridgeSettings) {
     $settings = Get-Content $bridgeSettings -Raw | ConvertFrom-Json
     # The first of the addresses it listens on, which is this machine's own.
     $bridge = @{ ADMIN_SMS_BRIDGE_URL = "$($settings.Hosting.ListenUrl)".Split(';')[0]; ADMIN_SMS_BRIDGE_API_KEY = $settings.BRIDGE_API_KEY }
+    if ($settings.PSObject.Properties['SMS_REVIEW_KEY']) {
+        $bridge.ADMIN_SMS_REVIEW_KEY = $settings.SMS_REVIEW_KEY
+    }
     if ($bridge.ADMIN_SMS_BRIDGE_URL -match '//(\*|\+|0\.0\.0\.0|\[::\])([:/]|$)') { throw "$bridgeSettings listens first on $($bridge.ADMIN_SMS_BRIDGE_URL), which nothing can connect to: list an address such as http://localhost:5170 first in Hosting.ListenUrl." }
     if (-not $bridge.ADMIN_SMS_BRIDGE_URL -or -not $bridge.ADMIN_SMS_BRIDGE_API_KEY) { throw "$bridgeSettings lacks Hosting.ListenUrl or BRIDGE_API_KEY: reinstall SMS_Bridge, then run this again." }
     # Read as UTF-8, as it is written back: Get-Content would read it in the ANSI codepage and mangle any non-ASCII value.
-    $lines = @([IO.File]::ReadAllLines("$root\.env") | Where-Object { $_ -notmatch '^ADMIN_SMS_BRIDGE_(URL|API_KEY)=' }) + @($bridge.Keys | Sort-Object | ForEach-Object { "$_=$($bridge[$_])" })
+    $lines = @([IO.File]::ReadAllLines("$root\.env") | Where-Object { $_ -notmatch '^ADMIN_SMS_(BRIDGE_(URL|API_KEY)|REVIEW_KEY)=' }) + @($bridge.Keys | Sort-Object | ForEach-Object { "$_=$($bridge[$_])" })
     # Without a byte-order mark, which would become part of the first setting's name.
     [IO.File]::WriteAllLines("$root\.env", [string[]]$lines)
 } else {
