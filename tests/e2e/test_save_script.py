@@ -40,8 +40,10 @@ def test_chat_to_saved_script(page: Page, spine: dict[str, str], tmp_path: Path)
     assert marker.read_text() == "x"
     page.locator("#task").select_option(label="Shared synthetic script")
     expect(page.locator("#schedule-editor")).to_be_hidden()
+    run = page.get_by_role("button", name="Run now", exact=True)
+    expect(run).to_be_enabled()
     page.locator('#inputs input[name="root[marker]"]').fill(str(marker))
-    page.get_by_role("button", name="Run now", exact=True).click()
+    run.click()
     expect(page.get_by_test_id("run-summary")).to_have_text("Synthetic change complete",
                                                           timeout=60000)
     assert marker.read_text() == "xx"
