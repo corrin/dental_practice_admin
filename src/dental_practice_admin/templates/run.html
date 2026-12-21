@@ -4,6 +4,9 @@
 <h1 data-automation-id="run-title">{{ title }}</h1>
 <p class="quiet">{% if run.finished_at %}Ran {{ local_time(run.started_at) }}{% else %}Running since {{ local_time(run.started_at) }}{% endif %}</p>
 
+{% if run.is_text_check and reviews_enabled %}
+<p><a href="/sms-reviews">Review texts and see past decisions</a></p>
+{% endif %}
 {% if not run.is_trustworthy %}
 <p class="banner" data-automation-id="not-complete-warning">
   {% if run.finished_at %}This report didn't finish properly, so its results may be incomplete.

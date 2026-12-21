@@ -168,7 +168,7 @@ class TaskRun:
         """The bridge retains failures after staff deal with them. Empty IDs flag the phone."""
         count = sum(bool(row.get("id")) for row in rows)
         if not count:
-            return "No texts need follow-up."
+            return "No failed texts need follow-up."
         return "1 text needs follow-up." if count == 1 else f"{count} texts need follow-up."
 
     @property

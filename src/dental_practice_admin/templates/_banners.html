@@ -2,7 +2,16 @@
 {% set outage = attention | selectattr('phone', 'defined') | first %}
 {% set attention = attention | rejectattr('phone', 'defined') | list %}
 {% set phone = request.app.state.phone_warning %}
-{% if phone or (phone is none and outage) %}
+{% set count = request.app.state.review_count %}
+{% if reviews_enabled and count %}
+<div class="banner" role="alert" data-automation-id="text-review">
+  <strong>{{ count }} {{ 'text needs' if count == 1 else 'texts need' }} checking</strong>
+  &middot; <a href="/sms-reviews">Review {{ 'text' if count == 1 else 'texts' }}</a>
+</div>
+{% endif %}
+{% if request.app.state.phone_unavailable %}
+<div class="banner failed" role="alert">Phone and text status unavailable. Check the practice phone.</div>
+{% elif phone or (phone is none and outage) %}
 <div class="banner failed" role="alert" data-automation-id="phone-warning">
   <strong>Check the practice phone. Texts and replies may be delayed.</strong>
   Unlock the phone, check Wi-Fi and mobile coverage, and look for missed replies.

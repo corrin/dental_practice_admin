@@ -55,7 +55,8 @@ async def test_only_consecutive_misses_warn_and_a_reply_clears_the_warning(
     async with SmsBridge(settings, httpx.MockTransport(answer)) as client:
         warnings = client.phone_warnings()
         async with asyncio.timeout(3):
-            assert [await anext(warnings) for _ in range(4)] == [False, False, True, False]
+            states = [await anext(warnings) for _ in range(4)]
+            assert [s.up if s else None for s in states] == [True, True, None, True]
         await warnings.aclose()
 
 

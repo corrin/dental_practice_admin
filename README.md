@@ -434,6 +434,13 @@ Run this app's installer after installing SMS_Bridge. It also copies the bridge'
 service on 127.0.0.1 port 5171 receives that key. Keep it out of Caddy.
 Without the key the combined phone warning stays in place.
 
+Open **Review text** in the warning or the review history in a Text check result.
+Compare the original text with later messages to the same patient and number.
+Use **Show timeline** for recorded events. If contact is still needed or uncertain,
+leave the reminder open. Marking it reviewed records your signed-in email, time
+and reason. It does not send a text or certify delivery. If saving fails, reopen
+the record to check the decision before trying again.
+
 The production app checks the bridge's phone status once a minute. Two consecutive
 failures display a warning on signed-in staff pages. One healthy result clears it.
 Open pages refresh warnings every minute. Text check counts only messages that

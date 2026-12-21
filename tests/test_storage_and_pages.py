@@ -381,7 +381,7 @@ def test_text_check_only_counts_messages_still_needing_attention(pages: Pages) -
                      {"phone": "OK", "for_staff": TEXTS[:1]})
     for url in ["/", "/history", f"/runs/{run_id}"]:
         page = pages.client.get(url).text
-        assert "No texts need follow-up" in page
+        assert "No failed texts need follow-up" in page
         assert "1 text not sent" not in page
     assert "1 handled" in page
     assert "Text check" not in pages.client.get("/banners").text
