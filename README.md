@@ -439,7 +439,9 @@ Compare the original text with later messages to the same patient and number.
 Use **Show timeline** for recorded events. If contact is still needed or uncertain,
 leave the reminder open. Marking it reviewed records your signed-in email, time
 and reason. It does not send a text or certify delivery. If saving fails, reopen
-the record to check the decision before trying again.
+the record to check the decision before trying again. If status is unavailable,
+check the phone inbox, call about urgent appointments and tell the administrator
+if the warning persists.
 
 The production app checks the bridge's phone status once a minute. Two consecutive
 failures display a warning on signed-in staff pages. One healthy result clears it.

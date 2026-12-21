@@ -44,17 +44,14 @@ class _FailedTexts(BaseModel):
 class PhoneStatus(BaseModel):
     """Whether texts can go out now: the phone, Call Centre, and the bridge not stuck."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, alias_generator=to_camel, populate_by_name=True)
 
     up: bool
     detail: str
     review_count: int = Field(default=0, ge=0)
-
-
-class _Status(PhoneStatus):
-    operational_up: bool | None = Field(default=None, alias="operationalUp")
-    operational_detail: str | None = Field(default=None, alias="operationalDetail")
-    pending: int | None = Field(default=None, alias="reviewCount", ge=0)
+    observed_at: AwareDatetime | None = None
+    last_ping_at: AwareDatetime | None = None
+    last_incoming_at: AwareDatetime | None = None
 
 
 Reason = Literal["no_further_contact", "contacted_separately"]
@@ -78,7 +75,7 @@ class ReviewItem(BaseModel):
     phone_number: str
     received_at: AwareDatetime
     status: str
-    review: Decision | None
+    review: Decision | None = None
 
 
 class ReviewList(BaseModel):
@@ -115,7 +112,7 @@ class ReviewDetail(BaseModel):
 
 
 class SmsBridge:
-    """Client for phone checks."""
+    """Require bridge settings before reads and propagate HTTP failures to the caller."""
 
     def __init__(self, settings: Settings,
                  transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -136,12 +133,13 @@ class SmsBridge:
         """The phone's state, read live by the bridge."""
         self.settings.require_sms_bridge()
         response = (await self.client.get("/smsgateway/phone-status")).raise_for_status()
-        status = _Status.model_validate_json(response.content)
-        if (self.settings.sms_review_key.get_secret_value() and status.operational_up is not None
-                and status.operational_detail is not None and status.pending is not None):
-            return PhoneStatus(up=status.operational_up, detail=status.operational_detail,
-                               review_count=status.pending)
-        return PhoneStatus(up=status.up, detail=status.detail)
+        data = response.json()
+        if (self.settings.sms_review_key.get_secret_value() and isinstance(data, dict)
+                and {"operationalUp", "operationalDetail", "reviewCount"} <= data.keys()):
+            data.update(up=data["operationalUp"], detail=data["operationalDetail"])
+        elif isinstance(data, dict):
+            data.pop("reviewCount", None)
+        return PhoneStatus.model_validate(data)
 
     async def phone_warnings(self) -> AsyncGenerator[PhoneStatus | None]:
         """Keep the last scheduled result until a success or two consecutive misses."""

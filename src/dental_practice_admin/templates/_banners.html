@@ -10,7 +10,8 @@
 </div>
 {% endif %}
 {% if request.app.state.phone_unavailable %}
-<div class="banner failed" role="alert">Phone and text status unavailable. Check the practice phone.</div>
+<div class="banner failed" role="alert">Phone and text status unavailable. Check the phone inbox for missed replies.
+  Call about urgent appointments. If this persists, tell your administrator.</div>
 {% elif phone or (phone is none and outage) %}
 <div class="banner failed" role="alert" data-automation-id="phone-warning">
   <strong>Check the practice phone. Texts and replies may be delayed.</strong>

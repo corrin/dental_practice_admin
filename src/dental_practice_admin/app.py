@@ -46,11 +46,12 @@ from dental_practice_admin.task_ui import router as task_router
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 
-def local_time(stamp: str | None) -> str:
+def local_time(stamp: str | None, precise: bool = False) -> str:
     """A stored UTC instant as NZ time for staff, or "never"."""
     if stamp is None:
         return "never"
-    return datetime.fromisoformat(stamp).astimezone(akahu.NZ).strftime("%a %d %b, %I:%M %p")
+    pattern = "%d %b %Y, %H:%M:%S %Z" if precise else "%a %d %b, %I:%M %p"
+    return datetime.fromisoformat(stamp).astimezone(akahu.NZ).strftime(pattern)
 
 
 TEMPLATES.env.globals["local_time"] = local_time
@@ -221,7 +222,7 @@ async def reviews(request: Request, staff: CurrentStaff, configured: ReviewSetti
             if bridge_id:
                 response = await client.get(str(bridge_id))
         if bridge_id and response.status_code == 404:
-            context["error"] = "This text is no longer awaiting review."
+            context["error"] = "Review unavailable. Check the list before taking action."
             code = 404
         elif bridge_id:
             response.raise_for_status()
@@ -254,7 +255,9 @@ async def mark_reviewed(bridge_id: UUID, staff: CurrentStaff,
         if response.status_code not in {404, 409}:
             sms_bridge.Decision.model_validate_json(response.raise_for_status().content)
     except (httpx.HTTPError, ValueError):
-        raise HTTPException(503, "Reopen the review to check whether it was saved.") from None
+        return HTMLResponse(
+            f'<p>Could not verify the decision. <a href="/sms-reviews/{bridge_id}">'
+            'Reopen the review</a> to check whether it was saved.</p>', status_code=503)
     suffix = "?changed=1" if response.status_code in {404, 409} else "?saved=1"
     return RedirectResponse(f"/sms-reviews/{bridge_id}{suffix}", status_code=303)
 

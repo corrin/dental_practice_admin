@@ -444,3 +444,18 @@ def test_a_run_whose_rows_are_all_handled_reports_healthy(pages: Pages) -> None:
     for item in ("message-a", "message-b"):
         pages.store.mark_handled("fake_report", item, "fake-staff")
     assert schedules.healthy(pages.store, run)
+
+
+def test_text_check_displays_recorded_times_in_new_zealand(pages: Pages) -> None:
+    run = pages.store.start_run("text_check", "scheduler", "fake")
+    stamp = "2026-12-20T23:03:06+00:00"
+    rows = [{"id": "", "failed": "", "observed_at": stamp},
+            {"id": "fake", "failed": "2026-12-20T22:59:00+00:00", "observed_at": ""}]
+    pages.store.finish_run(run, Outcome.SUCCEEDED, Coverage.COMPLETE, "Checked", {
+        "phone": "Connected", "observed_at": stamp, "last_ping_at": "2026-12-20T23:00:00Z",
+        "last_incoming_at": None, "for_staff": rows})
+    for _ in range(2):
+        body = pages.client.get(f"/runs/{run}").text.split("<pre>")[0]
+        assert "21 Dec 2026, 12:00:00 NZDT" in body and "Last incoming text unknown" in body
+        assert "21 Dec 2026, 11:59:00 NZDT" in body
+        assert body.count("21 Dec 2026, 12:03:06 NZDT") == 2

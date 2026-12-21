@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+import httpx2 as httpx
 import pytest
 from fastapi.testclient import TestClient
 from playwright.sync_api import Page, Route, expect
@@ -147,3 +148,28 @@ def test_banner_refresh_preserves_review_selection(page: Page, client: TestClien
     expect(page.locator("#staff-banners")).to_have_text("Update")
     expect(choice).to_be_checked()
     expect(page.get_by_text("Phone timed out", exact=False)).to_be_visible()
+
+
+def test_unavailable_bridge_never_reports_success(client: TestClient, bridge: FakeSmsBridge,
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    def offline(_: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(sms_bridge, "review_client", lambda _: httpx.AsyncClient(
+        base_url=ORIGIN, transport=httpx.MockTransport(offline)))
+    assert client.get(URL).status_code == client.get("/sms-reviews").status_code == 503
+    result = client.post(URL, data=FORM, headers={"Origin": ORIGIN})
+    assert result.status_code == 503 and "Reopen the review" in result.text
+    assert bridge.reviews[ID]["item"]["review"] is None
+    client.app.state.phone_unavailable = True  # type: ignore[attr-defined]
+    assert "status unavailable" in client.get("/banners").text
+
+
+def test_developer_identity_cannot_open_or_review(tmp_path: Path) -> None:
+    from tests.settings import fake_settings
+
+    config = fake_settings(tmp_path, sms_review_key=SecretStr("fake-local-review"))
+    with TestClient(create_app(config)) as browser:
+        assert browser.get(URL).status_code == 403
+        browser.headers["Origin"] = "http://testserver"
+        assert browser.post(URL, data=FORM).status_code == 403
