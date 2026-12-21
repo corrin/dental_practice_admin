@@ -30,8 +30,7 @@ try {
     $installer = $installer -replace '[A-F0-9]{64}', ([BitConverter]::ToString($digest).Replace('-',''))
     . ([scriptblock]::Create($installer))
     Install-BridgeUpdater
-    if (Test-Path $temp) {
-        Remove-Item -LiteralPath "$temp\.env","$temp\synthetic.json" -ErrorAction SilentlyContinue throw 'Bridge absent' }
+    if (Test-Path $temp) { throw 'Bridge absent' }
     $fake.present = $true
     Install-BridgeUpdater
     $file = Join-Path $temp 'SMS_Bridge_Security\security_update.ps1'
