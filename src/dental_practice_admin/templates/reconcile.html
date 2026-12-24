@@ -5,129 +5,167 @@
    target="_blank" rel="noopener noreferrer" title="Open invoice in Principle">{{ caller() }}</a>
 {% else %}{{ caller() }}{% endif %}
 {%- endmacro %}
+{% macro bank(d) -%}
+<td class="mono">{{ short_day(d.date) }}</td>
+<td class="mono amount">${{ '{:,.2f}'.format(d.amount_cents / 100) }}</td>
+<td>{{ d.description }}
+  <div class="quiet small">{% for label, value in [("Particulars", d.particulars), ("Code", d.code), ("Ref", d.reference)] if value %}{{ label }}: {{ value }}&nbsp;&nbsp;{% endfor %}</div>
+</td>
+{%- endmacro %}
 {% block title %}Bank reconciliation{% endblock %}
 {% block body %}
-<h1>Bank reconciliation</h1>
-<p class="quiet">Fetch now moves exact card settlements and unique full-name transfers already in Principle to Reconciled.
-Use Unreconcile there to keep a deposit open for review. Matching here never records a payment in Principle.</p>
-<p>
-  <span class="tag {% if bank_stale %}failed{% endif %}" data-automation-id="bank-as-of">Bank data as of {{ refreshed }}</span>
-  <span class="tag {% if principle_stale %}failed{% endif %}" data-automation-id="principle-as-of">Principle read at {{ principle_read }}</span>
-  <button class="btn btn-sm btn-primary" id="fetch" data-automation-id="fetch-now">Fetch now</button>
-  <span class="quiet" id="fetch-progress" hidden>Fetching from the bank and Principle. The first fetch takes a few minutes.</span>
-</p>
+<style>
+  .todo td { padding:14px 10px; }
+  .amount { text-align:right; font-weight:600; }
+  .actions { display:flex; flex-direction:column; gap:8px; align-items:stretch; }
+  .actions .btn, .actions summary { min-height:40px; }
+  .actions summary { list-style:none; cursor:pointer; }
+  .actions summary::-webkit-details-marker { display:none; }
+  .say { font-weight:600; }
+</style>
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <h1>Bank reconciliation</h1>
+  <div class="d-flex align-items-center gap-2">
+    <span class="quiet small {% if bank_stale or principle_stale %}text-danger{% endif %}" data-automation-id="checked-at">
+      {% if bank_stale or principle_stale %}Out of date: bank {{ refreshed }}, Principle {{ principle_read }}{% else %}Checked {{ principle_read }}{% endif %}</span>
+    <button class="btn btn-outline-secondary" data-fetch data-automation-id="fetch-now">Check again</button>
+  </div>
+</div>
+<p class="quiet" id="fetch-progress" hidden>Checking the bank and Principle. This can take a few minutes.</p>
 {% if last_fetch and last_fetch[1] %}
 <div class="banner" role="alert" data-automation-id="fetch-problems">
-  <strong>The last fetch, {{ local_time(last_fetch[0]) }}, did not finish.</strong> What is shown may be out of date.
+  <strong>The last check, {{ local_time(last_fetch[0]) }}, did not finish.</strong> What is shown may be out of date.
   <ul>{% for problem in last_fetch[1] %}<li>{{ problem }}</li>{% endfor %}</ul>
 </div>
 {% endif %}
 <p class="text-danger" id="status" role="alert"></p>
-<ul class="nav nav-tabs">
-  {% for key, label in [("open", "Reconcile (" ~ pending ~ ")"), ("bank", "Bank statements"), ("transactions", "Account transactions")] %}
-  <li class="nav-item"><a class="nav-link {% if tab == key or (key == 'bank' and tab in ['matched','excluded']) %}active{% endif %}" href="/reconcile?tab={{ key }}">{{ label }}</a></li>
+<ul class="nav nav-tabs mb-3">
+  <li class="nav-item"><a class="nav-link {% if tab == 'open' %}active{% endif %}" href="/reconcile">Reconcile ({{ pending }})</a></li>
+  {% for key, label in [("reconciled", "Reconciled"), ("bank", "Bank statements"), ("transactions", "Account transactions")] %}
+  <li class="nav-item"><a class="nav-link {% if tab == key %}active{% endif %}" href="/reconcile?tab={{ key }}">{{ label }}</a></li>
   {% endfor %}
 </ul>
-{% if tab != 'transactions' %}
-<nav class="my-2 d-flex gap-3"><a href="/reconcile?tab=bank">All deposits</a>
-<a href="/reconcile?tab=matched">Reconciled</a><a href="/reconcile?tab=excluded">Excluded</a></nav>
-{% endif %}
-{% if tab in ['transactions','bank'] %}
-<label class="my-2">Filter by name, date, amount or reference
-  <input type="search" class="form-control" id="filter-rows">
-</label>
-{% endif %}
-{% if tab == 'transactions' %}
-<p>Completed payments in Principle, including payments with no bank link. Each invoice allocation has its own row.</p>
-<table>
-<thead><tr><th>Recorded</th><th>Patient</th><th>Method</th><th>Amount</th><th>Bank deposit</th></tr></thead>
-<tbody>
-{% for p in transactions %}
-<tr data-filter-row>
-  <td>{{ p.day }}</td><td>{% call invoice(p.patient_id, p.invoice_id) %}{{ p.patient }}{% endcall %}</td>
-  <td>{{ p.method }}</td><td class="mono">${{ '%.2f'|format(p.cents / 100) }}</td>
-  <td>{% if p.bank %}<a href="/reconcile?tab=bank#deposit-{{ p.bank.akahu_id }}">{{ p.bank.date }} · {{ p.bank.description }}</a>{% else %}No bank link{% endif %}</td>
-</tr>
-{% else %}<tr><td colspan="5">No payments fetched.</td></tr>{% endfor %}
-</tbody></table>
-{% elif not deposits %}
-<p class="quiet mt-3" data-automation-id="no-deposits">Nothing here.</p>
+
+{% if tab == 'open' %}
+{% if not deposits %}
+<p class="mt-3" data-automation-id="no-deposits">Nothing to do. Every deposit is accounted for.</p>
 {% else %}
-<table data-automation-id="deposit-list">
-  <tr><th>Date</th><th>Amount</th><th>From the bank</th><th></th></tr>
-  {% for d in deposits %}
-  <tr data-automation-id="deposit-row" id="deposit-{{ d.akahu_id }}" data-filter-row>
-    <td class="mono">{{ d.date }}</td>
-    <td class="mono">${{ '{:,.2f}'.format(d.amount_cents / 100) }}</td>
-    <td>{{ d.description }}
-      <div class="quiet">{% for label, value in [("Particulars", d.particulars), ("Code", d.code), ("Ref", d.reference)] if value %}{{ label }}: {{ value }}&nbsp;&nbsp;{% endfor %}</div>
-    </td>
+<p>Principle doesn't account for these deposits yet. Do what each row says.</p>
+<table class="todo" data-automation-id="deposit-list">
+  <thead><tr><th style="width:9%">Date</th><th style="width:11%" class="text-end">Amount</th><th style="width:25%">From the bank</th><th>What to do</th><th style="width:15%"></th></tr></thead>
+  <tbody>
+  {% for d in deposits %}{% set t = d.todo %}
+  <tr data-automation-id="deposit-row" id="deposit-{{ d.akahu_id }}">
+    {{ bank(d) }}
     <td>
-      {% if tab == "bank" %}
-      <a href="/reconcile?tab={{ d.status }}#deposit-{{ d.akahu_id }}">{{ {"open":"To reconcile","matched":"Reconciled","excluded":"Excluded"}[d.status] }}</a>
-      {% if d.status == "matched" %} · {{ d.matches|length }} allocation(s) · {{ d.method or 'Manual' }}{% elif d.note %} · {{ d.note }}{% endif %}
-      {% elif tab == "open" %}
-      {% set batch = sums.get(d.akahu_id) %}
-      {% if d.review %}<p class="mb-1">{{ d.review }}</p>{% endif %}
-      {% if batch %}
-      <div class="mb-2">
-        <button class="btn btn-primary btn-sm" data-sum="{{ d.akahu_id }}"
-                data-payments='{{ batch|tojson }}'>OK</button>
-        <strong>{{ d.channel or d.label or 'Southern Cross' }}</strong> &middot; {{ batch[0].day }}
-        &middot; ${{ '{:,.2f}'.format(d.amount_cents / 100) }} matches exactly
-        <details{% if d.label == "Direct Deposit" %} open{% endif %}>
-          <summary>Review {{ batch|length }} payment{{ 's' if batch|length != 1 }}</summary>
-          <ul class="mb-1">{% for p in batch %}
-            <li>{% call invoice(p.patient_id, p.invoice_id) %}{{ p.patient }} &middot; ${{ '{:,.2f}'.format(p.cents / 100) }}{% endcall %}</li>
-          {% endfor %}</ul>
-        </details>
-      </div>
-      {% elif d.channel %}
-      <strong>{{ d.channel }}</strong> {{ d.card_day }}
-      {% if d.warning %}
-      <p class="mb-1">{{ d.warning }}</p>
-      {% else %}
-      <p class="mb-1">Principle ${{ '{:,.2f}'.format(d.expected / 100) }} &middot;
-        <strong>${{ '{:,.2f}'.format(d.difference|abs / 100) }}
-        {{ 'more' if d.difference > 0 else 'less' }} in the bank</strong></p>
-      {% if d.copay %}
-        {% set hint = d.copay %}
-        {% if hint.confidence == "ambiguous" %}
-        <p>Several co-payments fit. Check the terminal report.</p>
-        {% else %}
-        <p>Possible co-payment on
-          {% call invoice(hint.patient_id, hint.invoice_id) %}invoice {{ hint.reference }}{% endcall %}.
-          Southern Cross paid ${{ '%.2f'|format(hint.insured / 100) }} of ${{ '%.2f'|format(hint.total / 100) }}.
-          {% if hint.confidence == "strong" %}{{ d.channel }} recorded $0.00.{% endif %}
-          Check the terminal report for ${{ '%.2f'|format(hint.owed / 100) }}.</p>
-        {% endif %}
+      <div class="say">{{ t.say }}</div>
+      {% if t.detail %}<div class="quiet">{{ t.detail }}</div>{% endif %}
+      {% if t.copay %}{% set hint = t.copay %}
+      <div class="mt-1">{% if hint.confidence == "ambiguous" %}Several co-payments fit.{% else %}Likely the co-payment on
+        {% call invoice(hint.patient_id, hint.invoice_id) %}invoice {{ hint.reference }}{% endcall %}:
+        Southern Cross paid ${{ '%.2f'|format(hint.insured / 100) }} of ${{ '%.2f'|format(hint.total / 100) }}.{% endif %}</div>
       {% endif %}
-      {% endif %}
-      {% endif %}
-      <a class="btn btn-sm btn-outline-primary" href="/reconcile/{{ d.akahu_id }}">Find &amp; Match</a>
-      {% if d.channel or batch or d.review %}<details class="mt-1"><summary>Exclude</summary>{% endif %}
-      <input class="form-control form-control-sm d-inline-block w-auto" placeholder="Why it is not a patient payment" data-reason="{{ d.akahu_id }}">
-      <button class="btn btn-sm btn-outline-secondary" data-exclude="{{ d.akahu_id }}">Exclude</button>
-      {% if d.channel or batch or d.review %}</details>{% endif %}
-      {% elif tab == "matched" %}
-      {% if d.method %}<span class="tag">{{ d.method|capitalize }}</span>{% endif %}
-      <ul class="mb-1">{% for m in d.matches %}
-        <li>{{ names[m.patient_id].name if m.patient_id in names else m.patient_id }}:
-          ${{ '{:,.2f}'.format(m.amount_cents / 100) }}
-          {% if m.principle_transaction_id %}payment already in Principle ·
-            {% if m.recorded %}Recorded {{ m.recorded }}{% else %}Payment date unavailable{% endif %}
-          {% else %}invoice, to be keyed in Principle{% endif %}</li>
-      {% endfor %}</ul>
-      <span class="quiet">{{ d.decided_by }}, {{ local_time(d.decided_at) }}</span>
-      <button class="btn btn-sm btn-outline-secondary" data-reopen="{{ d.akahu_id }}" data-status="matched">Unreconcile</button>
-      {% else %}
-      {{ d.note }} <span class="quiet">({{ d.decided_by }}, {{ local_time(d.decided_at) }})</span>
-      <button class="btn btn-sm btn-outline-secondary" data-reopen="{{ d.akahu_id }}" data-status="excluded">Undo</button>
+      {% if t.batch %}
+      <details class="mt-1"><summary>See the {{ t.batch|length }} payment{{ 's' if t.batch|length != 1 }}</summary>
+        <ul class="mb-1">{% for p in t.batch %}
+          <li>{% call invoice(p.patient_id, p.invoice_id) %}{{ p.patient }} &middot; ${{ '{:,.2f}'.format(p.cents / 100) }}{% endcall %}</li>
+        {% endfor %}</ul>
+      </details>
       {% endif %}
     </td>
+    <td><div class="actions">
+      {% if t.primary == "ok" %}
+      <button class="btn btn-primary" data-sum="{{ d.akahu_id }}" data-payments='{{ t.batch|tojson }}'>OK</button>
+      <a class="btn btn-outline-secondary" href="/reconcile/{{ d.akahu_id }}">Find &amp; Match</a>
+      {% elif t.primary == "done" %}
+      <button class="btn btn-primary" data-fetch>Done</button>
+      <a class="btn btn-outline-secondary" href="/reconcile/{{ d.akahu_id }}">Find &amp; Match</a>
+      {% else %}
+      <a class="btn btn-primary" href="/reconcile/{{ d.akahu_id }}">Find &amp; Match</a>
+      {% endif %}
+      {% if t.primary != "ok" %}
+      <details><summary class="btn btn-outline-secondary w-100">Not a patient payment</summary>
+        <label class="mt-2 w-100">Why?
+          <input class="form-control" data-reason="{{ d.akahu_id }}"></label>
+        <button class="btn btn-primary mt-2" data-exclude="{{ d.akahu_id }}">Save</button>
+      </details>
+      {% endif %}
+    </div></td>
   </tr>
   {% endfor %}
+  </tbody>
 </table>
+{% endif %}
+
+{% else %}
+<label class="my-2">Search by name, date, amount or reference
+  <input type="search" class="form-control" id="filter-rows">
+</label>
+{% if tab == 'bank' %}
+<p>Every deposit into the bank account, and what it is now.</p>
+<table data-automation-id="deposit-list">
+  <thead><tr><th style="width:9%">Date</th><th style="width:11%" class="text-end">Amount</th><th style="width:25%">From the bank</th><th>Status</th></tr></thead>
+  <tbody>
+  {% for d in deposits %}
+  <tr data-automation-id="deposit-row" id="deposit-{{ d.akahu_id }}" data-filter-row>
+    {{ bank(d) }}
+    <td>{% if d.status == "open" %}<a href="/reconcile#deposit-{{ d.akahu_id }}">To reconcile</a>
+      {% elif d.status == "matched" %}<a href="/reconcile?tab=reconciled#deposit-{{ d.akahu_id }}">Reconciled</a>
+      {% else %}<a href="/reconcile?tab=reconciled#deposit-{{ d.akahu_id }}">Not a patient payment</a>{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="4">No deposits fetched.</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% elif tab == 'transactions' %}
+<p>Every completed payment in Principle, and the bank deposit it arrived in. Each invoice it pays has its own row.</p>
+<table>
+  <thead><tr><th style="width:9%">Recorded</th><th>Patient</th><th>Method</th><th class="text-end">Amount</th><th>Bank deposit</th></tr></thead>
+  <tbody>
+  {% for p in transactions %}
+  <tr data-filter-row>
+    <td class="mono">{{ short_day(p.day) }}</td>
+    <td>{% call invoice(p.patient_id, p.invoice_id) %}{{ p.patient }}{% endcall %}</td>
+    <td>{{ p.method }}</td>
+    <td class="mono amount">${{ '{:,.2f}'.format(p.cents / 100) }}</td>
+    <td>{% if p.bank %}<a href="/reconcile?tab=reconciled#deposit-{{ p.bank.akahu_id }}">{{ short_day(p.bank.date) }} · {{ p.bank.description }}</a>{% else %}Not in a bank deposit{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="5">No payments fetched.</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% elif not deposits %}
+<p class="quiet mt-3" data-automation-id="no-deposits">Nothing reconciled yet.</p>
+{% else %}
+<table data-automation-id="deposit-list">
+  <thead><tr><th style="width:9%">Date</th><th style="width:11%" class="text-end">Amount</th><th style="width:25%">From the bank</th><th>Accounted for as</th><th style="width:15%"></th></tr></thead>
+  <tbody>
+  {% for d in deposits %}
+  <tr data-automation-id="deposit-row" id="deposit-{{ d.akahu_id }}" data-filter-row>
+    {{ bank(d) }}
+    <td>
+      {% if d.status == "matched" %}
+      <ul class="mb-1">{% for m in d.matches %}
+        <li>{% call invoice(m.patient_id, m.invoice_id) %}{{ names[m.patient_id].name if m.patient_id in names else m.patient_id }}{% endcall %}:
+          ${{ '{:,.2f}'.format(m.amount_cents / 100) }}
+          {% if m.principle_transaction_id %}{% if m.recorded %}· Recorded {{ m.recorded }}{% endif %}
+          {% else %}· invoice, still to enter in Principle{% endif %}</li>
+      {% endfor %}</ul>
+      {% else %}
+      Not a patient payment: {{ d.note }}
+      {% endif %}
+      <div class="quiet small">{% if d.status == "matched" and d.method %}<span class="tag">{{ d.method|capitalize }}</span> {% endif %}{{ d.decided_by }}, {{ local_time(d.decided_at) }}</div>
+    </td>
+    <td><div class="actions">
+      {% if d.status == "matched" %}
+      <button class="btn btn-outline-secondary" data-reopen="{{ d.akahu_id }}" data-status="matched">Unreconcile</button>
+      {% else %}
+      <button class="btn btn-outline-secondary" data-reopen="{{ d.akahu_id }}" data-status="excluded">Undo</button>
+      {% endif %}
+    </div></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
 {% endif %}
 <script>
 const el = id => document.getElementById(id);
@@ -148,15 +186,16 @@ async function post(url, payload) {
 function act(url, payload) {
   post(url, payload).then(r => { location.href = r.url; }, e => { el('status').textContent = e.message; });
 }
-el('fetch').onclick = () => {
-  el('fetch').disabled = true;
+document.querySelectorAll('[data-fetch]').forEach(button => button.onclick = () => {
+  const buttons = document.querySelectorAll('[data-fetch]');
+  buttons.forEach(b => b.disabled = true);
   el('fetch-progress').hidden = false;
   post('/reconcile/fetch', {}).then(() => location.reload(), e => {
     el('status').textContent = e.message;
-    el('fetch').disabled = false;
+    buttons.forEach(b => b.disabled = false);
     el('fetch-progress').hidden = true;
   });
-};
+});
 document.querySelectorAll('[data-sum]').forEach(button => button.onclick = () => {
   button.disabled = true;
   const items = JSON.parse(button.dataset.payments).map(p => ({payment: p.key, cents: p.cents}));

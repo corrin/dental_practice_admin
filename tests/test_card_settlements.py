@@ -92,10 +92,11 @@ def test_ambiguous_incomplete_and_stale_cards_are_never_suggested(tmp_path: Path
         "Smartpay", "2026-12-31")
     store.update_cache("payment_from", [], [], "2026-12-10")
     assert not reconcile.suggestions_for(store, [d], payments)
-    assert "incomplete" in d["warning"]
+    assert "reach back" in d["warning"]
     store.update_cache("payment_from", [], [], "2026-09-20")
     store.record_fetch(["Payment refresh failed"])
     assert not reconcile.suggestions_for(store, [d], payments)
+    assert d["warning"] == "Not checked yet. Press Check again."
     store.record_fetch([])
     store.update_cache("payment", [], [], "2020-01-01T00:00:00+00:00")
     assert not reconcile.suggestions_for(store, [d], payments)
