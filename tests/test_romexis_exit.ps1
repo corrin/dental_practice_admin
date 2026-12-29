@@ -1,0 +1,26 @@
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\..\scripts\romexis_exit.ps1"
+function Expect-Rejection([scriptblock]$Check, [string]$Reason) {
+    try { & $Check } catch { if ($_.Exception.Message -like $Reason) { return }; throw }
+    throw "Expected rejection: $Reason"
+}
+$desktop = [pscustomobject]@{ SessionId=7; ProcessId=101; CommandLine='javaw.exe -jar "C:\Program Files\Planmeca\Romexis\client\Romexis.jar"' }
+$other = [pscustomobject]@{ SessionId=7; CommandLine='java -jar OtherRomexis.jar' }
+$service = [pscustomobject]@{ SessionId=0; CommandLine='java -jar Romexis.jar' }
+if (Get-DesktopClient @($service,$other) 7) { throw 'Wrong process selected.' }
+if ((Get-DesktopClient @($service,$other,$desktop) 7).ProcessId -ne 101) { throw 'Missing client.' }
+Expect-Rejection { Get-DesktopClient @($desktop,$desktop) 7 } 'Multiple*'
+Expect-Rejection { Get-DesktopClient @([pscustomobject]@{SessionId=7}) 7 } 'Cannot identify*'
+function Test-BridgeInstallation {}
+function Get-Process { [pscustomobject]@{ SessionId=7; Id=101; HasExited=$false } }
+function Get-CimInstance { $script:running }
+function Get-NetTCPConnection { [pscustomobject]@{ OwningProcess=102 } }
+$script:running = @()
+Close-DesktopClient (Get-Date)
+Close-DesktopClient (Get-Date)
+$script:running = @($desktop)
+Expect-Rejection { Close-DesktopClient (Get-Date).AddHours(-1) } 'Outside*'
+Expect-Rejection { Close-DesktopClient (Get-Date).AddMinutes(1) } 'Outside*'
+Expect-Rejection { Close-DesktopClient (Get-Date).AddMinutes(-5) } 'Outside*'
+Expect-Rejection { Close-DesktopClient (Get-Date) } 'Cannot verify*'
+'PASS selection, rejection, no-op, safe repeat, time window and listener ownership'

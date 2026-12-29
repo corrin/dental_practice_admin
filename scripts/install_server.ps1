@@ -3,8 +3,12 @@
 # Third-party libraries install only when they changed. Safe to re-run, including after a failure;
 # it stops at the first error and says what it needs. -Ref <commit> installs that commit instead
 # of main, for example to roll back.
-param([string]$Ref = 'origin/main', [string]$ContactsKey)
+param([string]$Ref = 'origin/main', [string]$ContactsKey, [switch]$RomexisDesktopOnly, [string]$At, [string]$PingUrl)
 $ErrorActionPreference = 'Stop'
+if ($RomexisDesktopOnly) {
+    & "$PSScriptRoot\romexis_exit.ps1" -Install -At $At -PingUrl $PingUrl
+    return
+}
 if ($ContactsKey) { $ContactsKey = (Resolve-Path -LiteralPath $ContactsKey).Path }
 # The exit code decides: Windows PowerShell 5.1 turns a tool's stderr notice into an error when
 # output is redirected.
