@@ -42,3 +42,25 @@ $At = '20:45'
 $PingUrl = 'not-a-check'
 Expect-Rejection { Install-DesktopExit } 'Provide a dedicated*'
 'PASS policy defaults, temporary overrides and invalid monitor'
+# Capture registration without changing the host scheduler or writing credentials.
+function Get-ExecutionPolicy { [pscustomobject]@{Scope='LocalMachine'; ExecutionPolicy='RemoteSigned'} }
+function Get-ScheduledTask { return }
+function New-Item {}
+function Copy-Item {}
+function ConvertFrom-SecureString { process { 'fixture' } }
+function Set-Content { process {} }
+function Register-ScheduledTask {
+    param($TaskName,$Description,$Principal,$Action,$Trigger,$Settings,[switch]$Force)
+    if ($Trigger.StartBoundary -notmatch 'T20:45:00$' -or $Trigger.DaysInterval -ne 1) { throw 'Trigger must follow local time.' }
+    if ($Settings.StartWhenAvailable -or $Settings.WakeToRun) { throw 'Missed task must stay skipped.' }
+    if ($Principal.LogonType -ne 'Interactive' -or $Principal.RunLevel -ne 'Limited') { throw 'Unexpected privilege.' }
+    if ($Action.Arguments -notmatch ' -Run -At 20:45$' -or $Action.Arguments.Contains($PingUrl)) { throw 'Action mismatch.' }
+    $script:registered++
+}
+function Get-ScheduledTaskInfo {}
+$script:registered=0
+$PingUrl='https://hc-ping.com/'+[guid]::NewGuid().ToString()
+Install-DesktopExit
+Install-DesktopExit
+if ($script:registered -ne 2) { throw 'Registration was not exercised twice.' }
+'PASS local time, limited execution, no catch-up and repeated registration'
