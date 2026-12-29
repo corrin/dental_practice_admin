@@ -56,6 +56,8 @@ can download Python when needed. After upgrading Python, run `uv sync --locked` 
 development directory before starting the application. On the server,
 [`scripts/install_server.ps1`](scripts/install_server.ps1) does this.
 
+For a separate [nightly Romexis desktop exit](docs/romexis-exit.md), use the optional desktop mode.
+
 The ordinary setup is Principle staging, Google login, real OpenAI, and your ngrok address. The
 command is
 `uv run python -m scripts.run --preset staging --sign-in google`.
