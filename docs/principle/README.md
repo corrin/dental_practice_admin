@@ -63,3 +63,14 @@ When the warning appears:
    staging ([ADR 0006](../adr/0006-read-from-production.md)).
 2. Fix anything that broke, and update the entries it affects.
 3. Accept the new build in a pull request. The warning clears when the check next runs.
+
+### Desktop imaging pilot
+
+On 30 December 2026 a manual production browser check with a designated
+test record showed that the launch action in Files can offer a Bridge
+device picker. An inactive device could not be selected. Choosing the
+local device opened the desktop without a password prompt. Workstation
+processes and the imaging system's sign-in and selection events confirmed
+the destination. The browser build was not captured. Repeat the check
+after upgrades. This verifies launch only. Verify image transfer separately
+before wider deployment as described in [desktop exit](../romexis-exit.md).
