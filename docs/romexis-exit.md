@@ -2,7 +2,9 @@
 
 Use 64-bit Windows PowerShell as the Windows user who opens Romexis.
 The installer accepts Planmeca PMBridge 6.5.3.448 with its default local
-port. Check the Windows time zone first. Each PC needs a separate
+port. Use a PC where persistent PowerShell policy permits local scripts.
+A temporary policy override does not apply to a future scheduled run.
+Check the Windows time zone first. Each PC needs a separate
 Healthchecks.io cron check at the chosen local time, a grace period
 and an owner notification channel. Use the individual check URL.
 Keep it private. Never distribute a project key to staff PCs.

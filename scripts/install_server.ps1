@@ -3,9 +3,12 @@
 # Third-party libraries install only when they changed. Safe to re-run, including after a failure;
 # it stops at the first error and says what it needs. -Ref <commit> installs that commit instead
 # of main, for example to roll back.
+# -RomexisDesktopOnly runs the companion desktop installer for this Windows account.
 param([string]$Ref = 'origin/main', [string]$ContactsKey, [switch]$RomexisDesktopOnly, [string]$At, [string]$PingUrl)
 $ErrorActionPreference = 'Stop'
+if (!$RomexisDesktopOnly -and ($At -or $PingUrl)) { throw 'Use -RomexisDesktopOnly for the desktop task.' }
 if ($RomexisDesktopOnly) {
+    if ($ContactsKey -or $PSBoundParameters.ContainsKey('Ref')) { throw 'Install desktop and server separately.' }
     & "$PSScriptRoot\romexis_exit.ps1" -Install -At $At -PingUrl $PingUrl
     return
 }

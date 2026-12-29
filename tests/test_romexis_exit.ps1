@@ -24,3 +24,8 @@ Expect-Rejection { Close-DesktopClient (Get-Date).AddMinutes(1) } 'Outside*'
 Expect-Rejection { Close-DesktopClient (Get-Date).AddMinutes(-5) } 'Outside*'
 Expect-Rejection { Close-DesktopClient (Get-Date) } 'Cannot verify*'
 'PASS selection, rejection, no-op, safe repeat, time window and listener ownership'
+Expect-Rejection { & "$PSScriptRoot\..\scripts\install_server.ps1" -At '01:00' } 'Use -RomexisDesktopOnly*'
+Expect-Rejection { & "$PSScriptRoot\..\scripts\install_server.ps1" -RomexisDesktopOnly -Ref 'fixture' } 'Install desktop*'
+function Get-ExecutionPolicy { [pscustomobject]@{Scope='MachinePolicy'; ExecutionPolicy='Restricted'} }
+Expect-Rejection { Install-DesktopExit } 'Local policy*'
+'PASS installer isolation and restricted policy'

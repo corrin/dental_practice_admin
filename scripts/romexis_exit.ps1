@@ -50,6 +50,10 @@ function Close-DesktopClient($ScheduledTime) {
 
 function Install-DesktopExit {
     Test-BridgeInstallation
+    $policy = Get-ExecutionPolicy -List | Where-Object { $_.Scope -ne 'Process' -and $_.ExecutionPolicy -ne 'Undefined' } |
+        Select-Object -First 1 -ExpandProperty ExecutionPolicy
+    if (!$policy) { $policy = if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { 'Restricted' } else { 'RemoteSigned' } }
+    if ($policy -in 'Restricted','AllSigned') { throw 'Local policy prevents an unsigned task. Ask IT for an approved deployment.' }
     $time = [datetime]::ParseExact($At, 'HH:mm', [cultureinfo]::InvariantCulture)
     if ($PingUrl -cnotmatch '^https://hc-ping\.com/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$') {
         throw 'Provide a dedicated Healthchecks check URL for this PC.'
