@@ -68,6 +68,8 @@ function Install-DesktopExit {
         Set-Content -LiteralPath (Join-Path $folder 'check.dpapi')
     $action = New-ScheduledTaskAction -Execute "$PSHOME\powershell.exe" -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -File ""$file"" -Run -At $At"
     $trigger = New-ScheduledTaskTrigger -Daily -At $time
+    # A UTC offset pins the trigger to summer or winter time across a clock change.
+    $trigger.StartBoundary = $time.ToString("yyyy-MM-dd'T'HH:mm:ss", [cultureinfo]::InvariantCulture)
     $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $taskName -Description "Romexis desktop exit for $sid" -Principal $principal -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null

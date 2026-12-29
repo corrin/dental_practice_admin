@@ -29,3 +29,16 @@ Expect-Rejection { & "$PSScriptRoot\..\scripts\install_server.ps1" -RomexisDeskt
 function Get-ExecutionPolicy { [pscustomobject]@{Scope='MachinePolicy'; ExecutionPolicy='Restricted'} }
 Expect-Rejection { Install-DesktopExit } 'Local policy*'
 'PASS installer isolation and restricted policy'
+function Get-ExecutionPolicy {
+    [pscustomobject]@{Scope='Process'; ExecutionPolicy='Bypass'}
+    [pscustomobject]@{Scope='LocalMachine'; ExecutionPolicy='AllSigned'}
+}
+Expect-Rejection { Install-DesktopExit } 'Local policy*'
+function Get-ExecutionPolicy { [pscustomobject]@{Scope='Process'; ExecutionPolicy='Bypass'} }
+function Get-CimInstance { [pscustomobject]@{ProductType=1} }
+Expect-Rejection { Install-DesktopExit } 'Local policy*'
+function Get-CimInstance { [pscustomobject]@{ProductType=3} }
+$At = '20:45'
+$PingUrl = 'not-a-check'
+Expect-Rejection { Install-DesktopExit } 'Provide a dedicated*'
+'PASS policy defaults, temporary overrides and invalid monitor'
